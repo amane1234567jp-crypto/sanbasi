@@ -304,3 +304,17 @@ if MODE == "withdraw":
         if st in ("WAITING_FOR_REVIEW", "IN_REVIEW", "UNRESOLVED_ISSUES", "READY_FOR_REVIEW"):
             s2, r = api("PATCH", f"/v1/reviewSubmissions/{sub['id']}", {"data": {"type": "reviewSubmissions", "id": sub["id"], "attributes": {"canceled": True}}})
             log("  cancel:", s2, err(s2, r))
+
+if MODE == "dreject":
+    # 審査に 通った（公開待ちの）版を 取り下げる（あまねさん 2027-01-02「1.0.0を取り下げ、直した版で出し直す」）
+    s, j = api("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=20")
+    for sub in j.get("data", []):
+        st = sub["attributes"].get("state"); log("submission:", sub["id"], st, short(sub["attributes"]))
+        if st not in ("CANCELING", "CANCELED"):
+            s2, r = api("PATCH", f"/v1/reviewSubmissions/{sub['id']}", {"data": {"type": "reviewSubmissions", "id": sub["id"], "attributes": {"canceled": True}}})
+            log("  cancel:", s2, err(s2, r))
+    if ver:
+        s, j = api("GET", f"/v1/appStoreVersions/{ver['id']}/appStoreVersionSubmission"); log("old submission:", s, short(j.get("data")))
+        if j.get("data"):
+            s2, r = api("DELETE", f"/v1/appStoreVersionSubmissions/{j['data']['id']}"); log("  delete:", s2, err(s2, r))
+        s, j = api("GET", f"/v1/appStoreVersions/{ver['id']}?fields[appStoreVersions]=appStoreState,appVersionState"); log("state after:", short(j.get("data", {}).get("attributes")))
