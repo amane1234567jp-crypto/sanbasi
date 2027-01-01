@@ -135,3 +135,5 @@
 - 入れなかった もの：お誘いの 番号・本物の 着信（CallKit、Firebase が 要る）・多言語・課金・コンピューター対戦・不具合の 報告（ストアの データの 申告が 変わる）。
 - 試験：tests/media-e2e.py（新規・ALL OK）、people・meet・leave・extra・remote（1,2／1,1,1）・rules OK。
 - 出し方（あまねさん）：iPhone 1.0.0（審査 通過・未公開）を 取り下げて、ビルド 5 で 出しなおす。通ったら 自動で 公開。Android は versionCode 2。
+- 2027-01-02 iOS：ビルド 5 は 1回目（run 53215831414）が 始まる前に 取り消し → やりなおし（run 53217656621）で 成功・VALID。ASC：MODE=dreject（公開待ちの 1.0.0 を 取り下げ。reviewSubmission の cancel は 409、古い appStoreVersionSubmissions の DELETE 204 で DEVELOPER_REJECTED に）→ build（5 を つないだ 204）→ autorelease（AFTER_APPROVAL）→ submit（201・201・200）。通れば 自動で 公開。
+- Android：AAB vc2（run sanbasi-app-aab 成功、versionCode 2）を あまねさんに 送付（Sanbasi-1.0.0-vc2.aab）。★Play の vc1 の 審査結果は ブラウザが つながらず 未確認。製品版に vc2 を 上げるのは あまねさん。
