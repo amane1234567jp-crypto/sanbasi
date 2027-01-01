@@ -374,7 +374,9 @@
     return t;
   }
   NET.on("local", st => {
+    SOUND.noMic = !st || !st.getAudioTracks().length;
     soundForCall();
+    setTimeout(showPerm, 1200);
     if (!st) { noCamera(); return; }
     const t = tile("self"), v = t.querySelector("video"); v.srcObject = st; v.play().catch(() => { }); videoLabels();
     freshForCall("じぶんの カメラ");
@@ -389,8 +391,28 @@
   });
   // カメラもマイクも使えなかったとき：ゲームは できる。直し方を出す
   function noCamera() {
-    note(`<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。<br>テレビでんわを つかうには、Safari なら 画面の「ぁあ」→「Webサイトの設定」で カメラと マイクを「許可」にして、ページを 読みなおしてください。`);
+    if (NATIVE.on && NET.mediaErr === "NotAllowedError") return;   // アプリで 設定が オフ：showPerm が 案内する
+    note(NATIVE.on ? `<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。`
+      : `<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。<br>テレビでんわを つかうには、Safari なら 画面の「ぁあ」→「Webサイトの設定」で カメラと マイクを「許可」にして、ページを 読みなおしてください。`);
   }
+  /* カメラ・マイクが アプリの 設定で オフ（NotAllowedError）のとき：「設定を ひらく」を 出す（1回の 起動で 1回。リバーシ 2026-12-24） */
+  let permShown = false, permBack = false;
+  function showPerm() {
+    if (permShown || !NATIVE.on || NET.mediaErr !== "NotAllowedError" || NET.media === "both") return;
+    permShown = true;
+    const m = NET.media || "none";
+    const title = m === "audio" ? "カメラが オフに なっています" : m === "video" ? "マイクが オフに なっています" : "カメラと マイクが オフに なっています";
+    const lead = m === "audio" ? "あいてに 顔が とどきません。" : m === "video" ? "あいてに 声が とどきません。" : "あいてに 顔も 声も とどきません。";
+    const how = NATIVE.android ? "「せっていを ひらく」を おして、「権限」の「カメラ」と「マイク」を「許可」に してください。"
+      : "「せっていを ひらく」を おして、「カメラ」と「マイク」を オンに してください。オンに すると アプリが いちど とじるので、もう一度 ひらいてください。";
+    const n = $("note");
+    n.innerHTML = `<b>${title}</b><br>${lead}（ゲームは できます）<br>${how}<br><button id="permOpen">せっていを ひらく</button> <button id="noteX">このまま あそぶ</button>`;
+    n.classList.add("show");
+    $("permOpen").onclick = () => { n.classList.remove("show"); permBack = true; NATIVE.settings(); };
+    $("noteX").onclick = () => n.classList.remove("show");
+  }
+  // 設定から もどったら（Android は とじずに もどる）カメラ・マイクを 取りなおす
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && permBack && NET.role) { permBack = false; setTimeout(() => NET.refreshMedia(true), 600); } });
   // 電話のあと：止まったカメラ・マイクを取りなおし、相手の映像・声も再生しなおす
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || !NET.role) return;

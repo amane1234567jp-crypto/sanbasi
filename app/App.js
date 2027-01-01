@@ -68,6 +68,35 @@ export default function App() {
   const [err, setErr] = useState("");
   const [key, setKey] = useState(0);
   const snap = useRef({});
+  // 中の サーバー（127.0.0.1）の 見はり（リバーシ 2026-12-04：電話の 着信の あとや しばらく 裏に いたあと、
+  // iPhone が サーバーの 受け口を 止めて「Error loading page（-1004）」に なる）。もどったら たしかめ、止まっていたら 同じ番号で 起こしなおす
+  const dirRef = useRef(""), originRef = useRef(""), restarting = useRef(null), retry = useRef(0);
+  const serverOk = async () => {
+    const o = originRef.current; if (!o) return true;
+    try {
+      const c = new AbortController(), t = setTimeout(() => c.abort(), 1500);
+      const r = await fetch(o + "/" + WEB_SUB + "/index.html", { method: "HEAD", cache: "no-store", signal: c.signal });
+      clearTimeout(t); return r.ok;
+    } catch (e) { return false; }
+  };
+  const ensureServer = async force => {
+    if (!originRef.current || !dirRef.current) return;
+    if (!force && await serverOk()) return;
+    if (restarting.current) return restarting.current;
+    restarting.current = (async () => {
+      try { server.current && await server.current.stop(); } catch (e) { }
+      const port = +((originRef.current.match(/:(\d+)$/) || [])[1]) || PORT;   // 番号が かわると 記録（localStorage）が 別に なるので 同じ 番号で
+      for (let i = 0; i < 4; i++) {
+        try { const s2 = new Server({ fileDir: strip(dirRef.current), hostname: "127.0.0.1", port, stopInBackground: false }); await s2.start(); server.current = s2; return; }
+        catch (e) { await new Promise(r => setTimeout(r, 400 + 300 * i)); }
+      }
+    })();
+    try { await restarting.current; } finally { restarting.current = null; }
+  };
+  useEffect(() => {
+    const a = AppState.addEventListener("change", st => { if (st === "active") ensureServer().catch(() => { }); });
+    return () => a.remove();
+  }, []);
 
   // 起動：音の種類 → 展開 → サーバー
   useEffect(() => {
@@ -97,7 +126,8 @@ export default function App() {
           o = await s.start();
         }
         server.current = s;
-        if (alive) setOrigin(o.replace(/\/$/, ""));
+        dirRef.current = dir; originRef.current = o.replace(/\/$/, "");
+        if (alive) setOrigin(originRef.current);
       } catch (e) { if (alive) setErr(String(e && e.message || e)); }
     })();
     return () => { alive = false; try { server.current && server.current.stop(); } catch (e) { } };
@@ -110,7 +140,7 @@ export default function App() {
       const url = d && d.url; if (!url) return;
       const q = url.includes("?") ? url.slice(url.indexOf("?")) : "";
       if (d.at && Date.now() - d.at > 90000) return;   // 古い よびだしは ひらかない
-      setQuery(q); setKey(k => k + 1);
+      ensureServer().catch(() => { }).then(() => { setQuery(q); setKey(k => k + 1); });
     } catch (e) { }
   }, []);
   // 招待リンクから開いたとき（sanbasi://join?r=部屋&n=名前）：その部屋につなぐ
@@ -122,7 +152,7 @@ export default function App() {
       if (!q.get("r") && !(q.get("m") === "reg" && q.get("fd"))) return;
       const keep = new URLSearchParams();
       for (const k of ["r", "n", "inv", "fp", "m", "fd", "fn"]) if (q.get(k)) keep.set(k, q.get(k));
-      setQuery("?" + keep.toString()); setKey(k => k + 1);
+      ensureServer().catch(() => { }).then(() => { setQuery("?" + keep.toString()); setKey(k => k + 1); });
     } catch (e) { }
   }, []);
   useEffect(() => {
@@ -165,6 +195,7 @@ export default function App() {
     else if (m.t === "needPush") { try { await getPushToken(true); } catch (err) { send({ t: "denied" }); } }
     else if (m.t === "pushIfGranted") { try { await getPushToken(false); } catch (err) { } }
     else if (m.t === "needMedia") { await askMedia(); }
+    else if (m.t === "appSettings") { try { await Linking.openSettings(); } catch (err) { } }
     else if (m.t === "open") { try { await Linking.openURL(m.url); } catch (err) { } }
   };
 
@@ -183,6 +214,17 @@ export default function App() {
         originWhitelist={["*"]}
         injectedJavaScriptBeforeContentLoaded={boot}
         onMessage={onMessage}
+        onLoad={() => { retry.current = 0; }}
+        onError={() => {
+          // ページが 読めなかった（中の サーバーが 止まっていた など）：サーバーを 起こしなおして 読みなおす（3回まで）
+          if (retry.current >= 3) return;
+          retry.current++;
+          ensureServer(true).catch(() => { }).then(() => setTimeout(() => setKey(k => k + 1), 300));
+        }}
+        renderError={() => <View style={st.center}><Text style={st.msg}>じゅんびちゅう…</Text></View>}
+        // 裏に いる間に 画面の 部品（WebView）が 落とされたら 読みなおす
+        onContentProcessDidTerminate={() => { ensureServer().catch(() => { }).then(() => setKey(k => k + 1)); }}
+        onRenderProcessGone={() => { ensureServer().catch(() => { }).then(() => setKey(k => k + 1)); return true; }}
         javaScriptEnabled domStorageEnabled
         allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"

@@ -28,7 +28,7 @@ const NET = (() => {
   const N = {
     role: q.get("r") ? "guest" : null,   // null = 1台で遊ぶ
     room: q.get("r") || null, dev,
-    peer: null, local: null, media: "",
+    peer: null, local: null, media: "", mediaErr: "",   // mediaErr：ことわられた 理由（NotAllowedError＝設定で オフ）
     conns: new Map(),    // ホスト：peerId → データの線
     hostConn: null,      // ゲスト：ホストへの線
     calls: new Map(),    // peerId → 通話
@@ -42,10 +42,10 @@ const NET = (() => {
   async function camera() {
     const V = { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 12, max: 15 } };
     const A = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-    N.local = null; N.media = "";
+    N.local = null; N.media = ""; N.mediaErr = "";
     await NATIVE.media();
     for (const [c, label] of [[{ video: V, audio: A }, "both"], [{ audio: A }, "audio"], [{ video: V }, "video"]]) {
-      try { N.local = await navigator.mediaDevices.getUserMedia(c); N.media = label; break; } catch (e) { /* 次をためす */ }
+      try { N.local = await navigator.mediaDevices.getUserMedia(c); N.media = label; break; } catch (e) { if (e && e.name && N.mediaErr !== "NotAllowedError") N.mediaErr = e.name; /* 次をためす */ }
     }
     if (N.local) N.local.getTracks().forEach(t => t.addEventListener("ended", () => setTimeout(refreshMedia, 800)));
     emit("local", N.local);
@@ -68,6 +68,13 @@ const NET = (() => {
         }
       }
       if (old && old !== N.local) old.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
+      // カメラ・マイクが あとから 使えるように なった（設定で オンに した など）：送る線が ない 相手とは かけなおす
+      if (N.local) for (const [id, call] of [...N.calls]) {
+        const pc = call.peerConnection, has = pc ? pc.getSenders().filter(x => x.track).map(x => x.track.kind) : [];
+        if (!N.local.getTracks().some(t => !has.includes(t.kind))) continue;
+        if (N.role === "guest") { N.calls.delete(id); try { call.close(); } catch (e) { } callPeer(id); }
+        else N.sendTo(id, { t: "recall" });
+      }
     } finally { refreshing = false; }
     return true;
   }
@@ -107,8 +114,29 @@ const NET = (() => {
     const old = N.calls.get(call.peer);
     if (old && old !== call) try { old.close(); } catch (e) { }
     N.calls.set(call.peer, call);
-    call.on("stream", s => emit("stream", call.peer, s));
-    call.on("close", () => { if (N.calls.get(call.peer) === call) { N.calls.delete(call.peer); emit("gone", call.peer); } });
+    call.on("stream", s => { call.__s = s; emit("stream", call.peer, s); });
+    call.on("close", () => { if (N.calls.get(call.peer) === call) { N.calls.delete(call.peer); emit("gone", call.peer); if (N.role === "guest" && want.has(call.peer)) watchMedia(3000); } });
+  }
+  // 相手の 映像・声が 来ているか（その相手との いまの 通話で）
+  const liveFrom = id => { const c = N.calls.get(id), s = c && c.__s; return !!(s && s.getTracks().some(t => t.readyState === "live")); };
+  N.liveFrom = liveFrom;
+  /* 映像の 見はり（リバーシ 2026-12-08〜10 と 同じ 考え）：ゲームは つながるのに 映像が 来ないことが ある
+     （長く 裏に いた あと など）。かける 側（ゲスト）が 8秒ごとに たしかめ、来ていなければ その相手だけ かけなおす（3回まで）。
+     ホストは 受ける 側なので、12秒 たっても ゲストの 映像が 来なければ「recall」で かけなおしを たのむ */
+  const want = new Set(), tries = new Map();
+  let mediaT = 0;
+  function watchMedia(delay) { clearTimeout(mediaT); mediaT = setTimeout(checkMedia, delay || 8000); }
+  function checkMedia() {
+    if (N.role !== "guest" || !N.open || !N.peer || N.peer.destroyed) return;
+    let again = false;
+    for (const id of want) {
+      if (liveFrom(id)) continue;
+      const n = tries.get(id) || 0; if (n >= 3) continue;
+      tries.set(id, n + 1); again = true;
+      const old = N.calls.get(id); if (old) { N.calls.delete(id); try { old.close(); } catch (e) { } }
+      callPeer(id);
+    }
+    if (again) mediaT = setTimeout(checkMedia, 8000);
   }
   function callPeer(id) { if (!N.peer || N.calls.has(id)) return; try { watchCall(N.peer.call(id, N.local || new MediaStream(), CALL_OPT)); } catch (e) { } }
   function answer(c) { c.answer(N.local || undefined, CALL_OPT); watchCall(c); }
@@ -131,7 +159,12 @@ const NET = (() => {
       N.peer = makePeer(idOf(N.room), opt);
       N.peer.on("open", () => emit("ready"));
       N.peer.on("connection", conn => {
-        conn.on("open", () => { N.conns.set(conn.peer, conn); N.heard.set(conn.peer, Date.now()); });
+        conn.on("open", () => {
+          N.conns.set(conn.peer, conn); N.heard.set(conn.peer, Date.now());
+          let asked = 0;
+          const look = () => { if (N.conns.get(conn.peer) !== conn || liveFrom(conn.peer) || asked >= 2) return; asked++; N.sendTo(conn.peer, { t: "recall" }); setTimeout(look, 15000); };
+          setTimeout(look, 14000);
+        });
         conn.on("data", m => { N.heard.set(conn.peer, Date.now()); if (m && m.t !== "ping") emit("msg", m, conn.peer); });
         const bye = () => { if (N.conns.get(conn.peer) === conn) { N.conns.delete(conn.peer); emit("left", conn.peer); } };
         conn.on("close", bye); conn.on("error", bye);
@@ -168,11 +201,18 @@ const NET = (() => {
       if (conn !== N.hostConn) return;
       N.heard.set("host", Date.now());
       if (!m || m.t === "ping") return;
+      // ホストから「映像が 来ていない。かけなおして」
+      if (m.t === "recall") { const h = idOf(N.room); tries.set(h, 0); if (!liveFrom(h)) { const old = N.calls.get(h); if (old) { N.calls.delete(h); try { old.close(); } catch (e) { } } callPeer(h); } return; }
       // 名簿：自分より前からいるゲストには、こちらから通話をかける
       if (m.t === "state" && m.roster) {
         if (!N.calls.has(idOf(N.room))) callPeer(idOf(N.room));
         const me = m.roster.findIndex(x => x.peer === N.peer.id);
-        m.roster.forEach((x, k) => { if (k < me && x.peer && x.peer !== N.peer.id && x.role === "guest") callPeer(x.peer); });
+        const ids = [idOf(N.room)];
+        m.roster.forEach((x, k) => { if (k < me && x.peer && x.peer !== N.peer.id && x.role === "guest") { ids.push(x.peer); callPeer(x.peer); } });
+        let added = false;
+        for (const id of ids) if (!want.has(id)) { want.add(id); added = true; }
+        for (const id of [...want]) if (!ids.includes(id)) { want.delete(id); tries.delete(id); }
+        if (added) watchMedia(8000);
       }
       emit("msg", m, "host");
     });
@@ -206,6 +246,18 @@ const NET = (() => {
       if (Date.now() - (N.heard.get("host") || 0) > 12000) { const c = N.hostConn; N.open = false; emit("lost"); try { c.close(); } catch (e) { } setTimeout(dial, 1000); }
     }
   }, 4000);
+
+  // 長く（3分 以上）裏に いて もどったとき（リバーシ 2026-12-08）：カメラ・マイクを 取りなおし、映像を たしかめなおす。
+  // 紹介役（PeerJS）との 線が 切れていたら つなぎなおす
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+    if (away < 3 * 60 * 1000 || !N.role) return;
+    refreshMedia(true).catch(() => { });
+    try { if (N.peer && !N.peer.destroyed && N.peer.disconnected) N.peer.reconnect(); } catch (e) { }
+    if (N.role === "guest" && N.open) { tries.clear(); watchMedia(2500); }
+  });
 
   N.host = host; N.guest = guest;
   // アプリの中（http://127.0.0.1…）から送るリンクは 公開中の Web 版を さす

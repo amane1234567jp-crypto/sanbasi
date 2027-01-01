@@ -13,7 +13,8 @@ function setSession(type) {
     SOUND.session = type;
   } catch (e) { SOUND.session = "設定できず"; }
 }
-const wantSession = () => NET.role ? "play-and-record" : "playback";
+// マイクが ないとき（設定で オフ）は 1台と 同じ playback（play-and-record のままだと 音の出口が 動きださない。リバーシ 2026-12-24）
+const wantSession = () => NET.role && !SOUND.noMic ? "play-and-record" : "playback";
 const SILENT = (() => {
   const n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, t) => [...t].forEach((ch, i) => b[o + i] = ch.charCodeAt(0));
   w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
@@ -21,7 +22,7 @@ const SILENT = (() => {
   let bin = ""; b.forEach(x => bin += String.fromCharCode(x)); return "data:audio/wav;base64," + btoa(bin);
 })();
 function keepAlive() {
-  if (NET.role) { if (SOUND.keep) SOUND.keep.pause(); return; }
+  if (NET.role && !SOUND.noMic) { if (SOUND.keep) SOUND.keep.pause(); return; }
   if (!SOUND.keep) {
     const el = document.createElement("audio");
     el.setAttribute("playsinline", ""); el.setAttribute("x-webkit-airplay", "deny"); el.preload = "auto"; el.loop = true; el.src = SILENT;
@@ -34,7 +35,7 @@ audio = function () {
   const first = !ctx;
   if (first) setSession(wantSession());
   audioBase();
-  if (first) { keepAlive(); if (SOUND.viaCall) routeViaCall(); }
+  if (first) { keepAlive(); if (SOUND.viaCall) routeViaCall(); watchCtx(ctx); }
   return ctx;
 };
 function routeViaCall() {
@@ -47,12 +48,24 @@ function routeViaCall() {
     el.play().then(() => { SOUND.out = "通話の線"; }, () => { SOUND.out = "通話の線（再生できず）"; });
   } catch (e) { SOUND.out = "通話の線にできず"; window.__out = null; }
 }
+// 音の出口の 見はり（リバーシ 2026-12-13）：いちど 鳴ったあとで 止まったら 1秒後・3秒後に 再開を ためす
+function watchCtx(c) {
+  if (!c || !c.addEventListener) return;
+  let ran = false, n = 0;
+  c.addEventListener("statechange", () => {
+    if (c !== ctx) return;
+    if (c.state === "running") { ran = true; n = 0; return; }
+    if (!ran || c.state === "closed" || document.hidden || n >= 2) return;
+    n++;
+    [1000, 3000].forEach(ms => setTimeout(() => { if (c === ctx && c.state !== "running" && !document.hidden) try { const p = c.resume(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }, ms));
+  });
+}
 function rebuildAudio(why) {
   const old = ctx; ctx = null; try { old && old.close(); } catch (e) { }
   SOUND.rebuilt++; SOUND.why = why || ""; SOUND.tried = 0;
   audio();
 }
-function soundForCall() { setSession("play-and-record"); if (SOUND.keep) SOUND.keep.pause(); }
+function soundForCall() { if (SOUND.noMic) { setSession("playback"); keepAlive(); return; } setSession("play-and-record"); if (SOUND.keep) SOUND.keep.pause(); }
 function freshForCall(why) {
   if (IOS || !ctx || SOUND.fresh) return;
   SOUND.fresh = why; SOUND.viaCall = true;

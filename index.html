@@ -2629,6 +2629,8 @@ const NATIVE = (() => {
     // Android：カメラ・マイクの許可を 殻で先にもらう（WebView の中だけでは 許可の画面が出ない）
     async media() { if (!this.android) return; post({ t: "needMedia" }); await wait("media", 60000); },
     open(url) { post({ t: "open", url }); },
+    // アプリの 設定画面（カメラ・マイクを オンに する）
+    settings() { post({ t: "appSettings" }); },
     // 通知のトークン（アプリで 通知を許可したときだけ）。ask=true で 許可を聞く
     async pushToken(ask) {
       if (!on || !window.RVNative.push) return null;
@@ -3003,7 +3005,7 @@ const NET = (() => {
   const N = {
     role: q.get("r") ? "guest" : null,   // null = 1台で遊ぶ
     room: q.get("r") || null, dev,
-    peer: null, local: null, media: "",
+    peer: null, local: null, media: "", mediaErr: "",   // mediaErr：ことわられた 理由（NotAllowedError＝設定で オフ）
     conns: new Map(),    // ホスト：peerId → データの線
     hostConn: null,      // ゲスト：ホストへの線
     calls: new Map(),    // peerId → 通話
@@ -3017,10 +3019,10 @@ const NET = (() => {
   async function camera() {
     const V = { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 12, max: 15 } };
     const A = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-    N.local = null; N.media = "";
+    N.local = null; N.media = ""; N.mediaErr = "";
     await NATIVE.media();
     for (const [c, label] of [[{ video: V, audio: A }, "both"], [{ audio: A }, "audio"], [{ video: V }, "video"]]) {
-      try { N.local = await navigator.mediaDevices.getUserMedia(c); N.media = label; break; } catch (e) { /* 次をためす */ }
+      try { N.local = await navigator.mediaDevices.getUserMedia(c); N.media = label; break; } catch (e) { if (e && e.name && N.mediaErr !== "NotAllowedError") N.mediaErr = e.name; /* 次をためす */ }
     }
     if (N.local) N.local.getTracks().forEach(t => t.addEventListener("ended", () => setTimeout(refreshMedia, 800)));
     emit("local", N.local);
@@ -3043,6 +3045,13 @@ const NET = (() => {
         }
       }
       if (old && old !== N.local) old.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
+      // カメラ・マイクが あとから 使えるように なった（設定で オンに した など）：送る線が ない 相手とは かけなおす
+      if (N.local) for (const [id, call] of [...N.calls]) {
+        const pc = call.peerConnection, has = pc ? pc.getSenders().filter(x => x.track).map(x => x.track.kind) : [];
+        if (!N.local.getTracks().some(t => !has.includes(t.kind))) continue;
+        if (N.role === "guest") { N.calls.delete(id); try { call.close(); } catch (e) { } callPeer(id); }
+        else N.sendTo(id, { t: "recall" });
+      }
     } finally { refreshing = false; }
     return true;
   }
@@ -3082,8 +3091,29 @@ const NET = (() => {
     const old = N.calls.get(call.peer);
     if (old && old !== call) try { old.close(); } catch (e) { }
     N.calls.set(call.peer, call);
-    call.on("stream", s => emit("stream", call.peer, s));
-    call.on("close", () => { if (N.calls.get(call.peer) === call) { N.calls.delete(call.peer); emit("gone", call.peer); } });
+    call.on("stream", s => { call.__s = s; emit("stream", call.peer, s); });
+    call.on("close", () => { if (N.calls.get(call.peer) === call) { N.calls.delete(call.peer); emit("gone", call.peer); if (N.role === "guest" && want.has(call.peer)) watchMedia(3000); } });
+  }
+  // 相手の 映像・声が 来ているか（その相手との いまの 通話で）
+  const liveFrom = id => { const c = N.calls.get(id), s = c && c.__s; return !!(s && s.getTracks().some(t => t.readyState === "live")); };
+  N.liveFrom = liveFrom;
+  /* 映像の 見はり（リバーシ 2026-12-08〜10 と 同じ 考え）：ゲームは つながるのに 映像が 来ないことが ある
+     （長く 裏に いた あと など）。かける 側（ゲスト）が 8秒ごとに たしかめ、来ていなければ その相手だけ かけなおす（3回まで）。
+     ホストは 受ける 側なので、12秒 たっても ゲストの 映像が 来なければ「recall」で かけなおしを たのむ */
+  const want = new Set(), tries = new Map();
+  let mediaT = 0;
+  function watchMedia(delay) { clearTimeout(mediaT); mediaT = setTimeout(checkMedia, delay || 8000); }
+  function checkMedia() {
+    if (N.role !== "guest" || !N.open || !N.peer || N.peer.destroyed) return;
+    let again = false;
+    for (const id of want) {
+      if (liveFrom(id)) continue;
+      const n = tries.get(id) || 0; if (n >= 3) continue;
+      tries.set(id, n + 1); again = true;
+      const old = N.calls.get(id); if (old) { N.calls.delete(id); try { old.close(); } catch (e) { } }
+      callPeer(id);
+    }
+    if (again) mediaT = setTimeout(checkMedia, 8000);
   }
   function callPeer(id) { if (!N.peer || N.calls.has(id)) return; try { watchCall(N.peer.call(id, N.local || new MediaStream(), CALL_OPT)); } catch (e) { } }
   function answer(c) { c.answer(N.local || undefined, CALL_OPT); watchCall(c); }
@@ -3106,7 +3136,12 @@ const NET = (() => {
       N.peer = makePeer(idOf(N.room), opt);
       N.peer.on("open", () => emit("ready"));
       N.peer.on("connection", conn => {
-        conn.on("open", () => { N.conns.set(conn.peer, conn); N.heard.set(conn.peer, Date.now()); });
+        conn.on("open", () => {
+          N.conns.set(conn.peer, conn); N.heard.set(conn.peer, Date.now());
+          let asked = 0;
+          const look = () => { if (N.conns.get(conn.peer) !== conn || liveFrom(conn.peer) || asked >= 2) return; asked++; N.sendTo(conn.peer, { t: "recall" }); setTimeout(look, 15000); };
+          setTimeout(look, 14000);
+        });
         conn.on("data", m => { N.heard.set(conn.peer, Date.now()); if (m && m.t !== "ping") emit("msg", m, conn.peer); });
         const bye = () => { if (N.conns.get(conn.peer) === conn) { N.conns.delete(conn.peer); emit("left", conn.peer); } };
         conn.on("close", bye); conn.on("error", bye);
@@ -3143,11 +3178,18 @@ const NET = (() => {
       if (conn !== N.hostConn) return;
       N.heard.set("host", Date.now());
       if (!m || m.t === "ping") return;
+      // ホストから「映像が 来ていない。かけなおして」
+      if (m.t === "recall") { const h = idOf(N.room); tries.set(h, 0); if (!liveFrom(h)) { const old = N.calls.get(h); if (old) { N.calls.delete(h); try { old.close(); } catch (e) { } } callPeer(h); } return; }
       // 名簿：自分より前からいるゲストには、こちらから通話をかける
       if (m.t === "state" && m.roster) {
         if (!N.calls.has(idOf(N.room))) callPeer(idOf(N.room));
         const me = m.roster.findIndex(x => x.peer === N.peer.id);
-        m.roster.forEach((x, k) => { if (k < me && x.peer && x.peer !== N.peer.id && x.role === "guest") callPeer(x.peer); });
+        const ids = [idOf(N.room)];
+        m.roster.forEach((x, k) => { if (k < me && x.peer && x.peer !== N.peer.id && x.role === "guest") { ids.push(x.peer); callPeer(x.peer); } });
+        let added = false;
+        for (const id of ids) if (!want.has(id)) { want.add(id); added = true; }
+        for (const id of [...want]) if (!ids.includes(id)) { want.delete(id); tries.delete(id); }
+        if (added) watchMedia(8000);
       }
       emit("msg", m, "host");
     });
@@ -3182,6 +3224,18 @@ const NET = (() => {
     }
   }, 4000);
 
+  // 長く（3分 以上）裏に いて もどったとき（リバーシ 2026-12-08）：カメラ・マイクを 取りなおし、映像を たしかめなおす。
+  // 紹介役（PeerJS）との 線が 切れていたら つなぎなおす
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+    if (away < 3 * 60 * 1000 || !N.role) return;
+    refreshMedia(true).catch(() => { });
+    try { if (N.peer && !N.peer.destroyed && N.peer.disconnected) N.peer.reconnect(); } catch (e) { }
+    if (N.role === "guest" && N.open) { tries.clear(); watchMedia(2500); }
+  });
+
   N.host = host; N.guest = guest;
   // アプリの中（http://127.0.0.1…）から送るリンクは 公開中の Web 版を さす
   const PUBLIC = window.RVNative ? "https://amane1234567jp-crypto.github.io/sanbasi/" : location.origin + location.pathname;
@@ -3205,7 +3259,8 @@ function setSession(type) {
     SOUND.session = type;
   } catch (e) { SOUND.session = "設定できず"; }
 }
-const wantSession = () => NET.role ? "play-and-record" : "playback";
+// マイクが ないとき（設定で オフ）は 1台と 同じ playback（play-and-record のままだと 音の出口が 動きださない。リバーシ 2026-12-24）
+const wantSession = () => NET.role && !SOUND.noMic ? "play-and-record" : "playback";
 const SILENT = (() => {
   const n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, t) => [...t].forEach((ch, i) => b[o + i] = ch.charCodeAt(0));
   w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
@@ -3213,7 +3268,7 @@ const SILENT = (() => {
   let bin = ""; b.forEach(x => bin += String.fromCharCode(x)); return "data:audio/wav;base64," + btoa(bin);
 })();
 function keepAlive() {
-  if (NET.role) { if (SOUND.keep) SOUND.keep.pause(); return; }
+  if (NET.role && !SOUND.noMic) { if (SOUND.keep) SOUND.keep.pause(); return; }
   if (!SOUND.keep) {
     const el = document.createElement("audio");
     el.setAttribute("playsinline", ""); el.setAttribute("x-webkit-airplay", "deny"); el.preload = "auto"; el.loop = true; el.src = SILENT;
@@ -3226,7 +3281,7 @@ audio = function () {
   const first = !ctx;
   if (first) setSession(wantSession());
   audioBase();
-  if (first) { keepAlive(); if (SOUND.viaCall) routeViaCall(); }
+  if (first) { keepAlive(); if (SOUND.viaCall) routeViaCall(); watchCtx(ctx); }
   return ctx;
 };
 function routeViaCall() {
@@ -3239,12 +3294,24 @@ function routeViaCall() {
     el.play().then(() => { SOUND.out = "通話の線"; }, () => { SOUND.out = "通話の線（再生できず）"; });
   } catch (e) { SOUND.out = "通話の線にできず"; window.__out = null; }
 }
+// 音の出口の 見はり（リバーシ 2026-12-13）：いちど 鳴ったあとで 止まったら 1秒後・3秒後に 再開を ためす
+function watchCtx(c) {
+  if (!c || !c.addEventListener) return;
+  let ran = false, n = 0;
+  c.addEventListener("statechange", () => {
+    if (c !== ctx) return;
+    if (c.state === "running") { ran = true; n = 0; return; }
+    if (!ran || c.state === "closed" || document.hidden || n >= 2) return;
+    n++;
+    [1000, 3000].forEach(ms => setTimeout(() => { if (c === ctx && c.state !== "running" && !document.hidden) try { const p = c.resume(); if (p && p.catch) p.catch(() => { }); } catch (e) { } }, ms));
+  });
+}
 function rebuildAudio(why) {
   const old = ctx; ctx = null; try { old && old.close(); } catch (e) { }
   SOUND.rebuilt++; SOUND.why = why || ""; SOUND.tried = 0;
   audio();
 }
-function soundForCall() { setSession("play-and-record"); if (SOUND.keep) SOUND.keep.pause(); }
+function soundForCall() { if (SOUND.noMic) { setSession("playback"); keepAlive(); return; } setSession("play-and-record"); if (SOUND.keep) SOUND.keep.pause(); }
 function freshForCall(why) {
   if (IOS || !ctx || SOUND.fresh) return;
   SOUND.fresh = why; SOUND.viaCall = true;
@@ -3294,7 +3361,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // iPadOS 15.4 より前の Safari 向け
 if (!Array.prototype.at) Array.prototype.at = function (n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return this[n]; };
 
-const VERSION = "11/26 12:24 2e13adf";
+const VERSION = "01/02 01:26 2b13235";
 /* ---------- サンバーシ 画面と進行 ----------
    1台で3人（となりの ひとと）／テレビ電話で遠隔（とおくの ひとと）。
    効果音（sfx.js）と はでな演出（fx.js）は テレビ電話リバーシのものを そのまま使う。 */
@@ -3671,7 +3738,9 @@ const VERSION = "11/26 12:24 2e13adf";
     return t;
   }
   NET.on("local", st => {
+    SOUND.noMic = !st || !st.getAudioTracks().length;
     soundForCall();
+    setTimeout(showPerm, 1200);
     if (!st) { noCamera(); return; }
     const t = tile("self"), v = t.querySelector("video"); v.srcObject = st; v.play().catch(() => { }); videoLabels();
     freshForCall("じぶんの カメラ");
@@ -3686,8 +3755,28 @@ const VERSION = "11/26 12:24 2e13adf";
   });
   // カメラもマイクも使えなかったとき：ゲームは できる。直し方を出す
   function noCamera() {
-    note(`<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。<br>テレビでんわを つかうには、Safari なら 画面の「ぁあ」→「Webサイトの設定」で カメラと マイクを「許可」にして、ページを 読みなおしてください。`);
+    if (NATIVE.on && NET.mediaErr === "NotAllowedError") return;   // アプリで 設定が オフ：showPerm が 案内する
+    note(NATIVE.on ? `<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。`
+      : `<b>カメラと マイクが つかえません</b><br>ゲームは このまま できます。<br>テレビでんわを つかうには、Safari なら 画面の「ぁあ」→「Webサイトの設定」で カメラと マイクを「許可」にして、ページを 読みなおしてください。`);
   }
+  /* カメラ・マイクが アプリの 設定で オフ（NotAllowedError）のとき：「設定を ひらく」を 出す（1回の 起動で 1回。リバーシ 2026-12-24） */
+  let permShown = false, permBack = false;
+  function showPerm() {
+    if (permShown || !NATIVE.on || NET.mediaErr !== "NotAllowedError" || NET.media === "both") return;
+    permShown = true;
+    const m = NET.media || "none";
+    const title = m === "audio" ? "カメラが オフに なっています" : m === "video" ? "マイクが オフに なっています" : "カメラと マイクが オフに なっています";
+    const lead = m === "audio" ? "あいてに 顔が とどきません。" : m === "video" ? "あいてに 声が とどきません。" : "あいてに 顔も 声も とどきません。";
+    const how = NATIVE.android ? "「せっていを ひらく」を おして、「権限」の「カメラ」と「マイク」を「許可」に してください。"
+      : "「せっていを ひらく」を おして、「カメラ」と「マイク」を オンに してください。オンに すると アプリが いちど とじるので、もう一度 ひらいてください。";
+    const n = $("note");
+    n.innerHTML = `<b>${title}</b><br>${lead}（ゲームは できます）<br>${how}<br><button id="permOpen">せっていを ひらく</button> <button id="noteX">このまま あそぶ</button>`;
+    n.classList.add("show");
+    $("permOpen").onclick = () => { n.classList.remove("show"); permBack = true; NATIVE.settings(); };
+    $("noteX").onclick = () => n.classList.remove("show");
+  }
+  // 設定から もどったら（Android は とじずに もどる）カメラ・マイクを 取りなおす
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && permBack && NET.role) { permBack = false; setTimeout(() => NET.refreshMedia(true), 600); } });
   // 電話のあと：止まったカメラ・マイクを取りなおし、相手の映像・声も再生しなおす
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || !NET.role) return;
