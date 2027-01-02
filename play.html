@@ -2735,6 +2735,11 @@ const NATIVE = (() => {
     // Android：カメラ・マイクの許可を 殻で先にもらう（WebView の中だけでは 許可の画面が出ない）
     async media() { if (!this.android) return; post({ t: "needMedia" }); await wait("media", 60000); },
     open(url) { post({ t: "open", url }); },
+    // iPhone の 電話のような 着信（2027-01-02）：PushKit の 宛先（なければ ""）。殻に しくみが ないときは すぐ ""
+    async voip() { if (!on || !window.RVNative.phone) return ""; post({ t: "voip" }); const r = await wait("voip", 2500); return (r && r.voip) || ""; },
+    // 着信の 画面から 中継に「いまは むり」などを 送るための 名乗りを 殻に わたす
+    cred(id, secret, api) { if (on && window.RVNative.phone) post({ t: "cred", id, secret, api }); },
+    endCall() { if (on && window.RVNative.phone) post({ t: "endCall" }); },
     // アプリの 設定画面（カメラ・マイクを オンに する）
     settings() { post({ t: "appSettings" }); },
     // 通知のトークン（アプリで 通知を許可したときだけ）。ask=true で 許可を聞く
@@ -2780,9 +2785,13 @@ const PEOPLE = (() => {
     ready: null,
     reg(askPush) {
       const job = (async () => {
-        let expo = null;
-        if (NATIVE.on) expo = await NATIVE.pushToken(askPush);
-        const r = await this.api("reg", { names: (CFG.names || []).filter(Boolean), expo: expo || undefined });
+        let expo = null, voip = "";
+        if (NATIVE.on) { voip = await NATIVE.voip(); expo = await NATIVE.pushToken(askPush && !voip); }   // iPhone は 電話の 着信なら 通知の 許可が いらない
+        const r = await this.api("reg", { names: (CFG.names || []).filter(Boolean), expo: expo || undefined, voip: voip || undefined });
+        NATIVE.cred(CFG.pid, CFG.psec, RELAY);
+        this.phone = !!voip;
+        // はじめての 起動では PushKit の 宛先が まだ ないことが ある：少し あとで 1回だけ 登録しなおす
+        if (NATIVE.on && window.RVNative.phone && !voip && !this.voipRetry) { this.voipRetry = true; setTimeout(() => this.reg(false), 8000); }
         this.push = !!expo; return r;
       })();
       this.ready = job; return job;
@@ -2814,7 +2823,8 @@ const PEOPLE = (() => {
     call(to, title, body, url) { return this.api("call", { to, title, body, url, tag: "sb-play" }); },
     /* 待ちあわせ（2026-11-24。リバーシ 1.0.8 の 3人版）：よんだ人を 自分の部屋で待っている、と 5秒ごとに 中継へ。
        wait → 自分が よんだ人のうち、自分を待っている人（20秒以内）を others で返す。peek → 自分を待っている人 ぜんぶ */
-    async wait(to, room, n, names) { const r = await this.api("wait", { to, room, n, names }); return (r && r.others) || []; },
+    rings: [],   // よんだ人ごとの 電話の ようす（{id, st：phone／no／answered／focus}）
+    async wait(to, room, n, names) { const r = await this.api("wait", { to, room, n, names }); this.rings = (r && r.rings) || []; return (r && r.others) || []; },
     async peek() { try { await this.ready; } catch (e) { } const r = await this.api("peek"); return (r && r.others) || []; },
     unwait() { try { fetch(RELAY, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "unwait", id: CFG.pid, secret: CFG.psec }) }).catch(() => { }); } catch (e) { } },
     // とうろくリンク（だれが開いても この端末と とうろくされる。LINE のグループに送ってよい）
@@ -3482,7 +3492,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // iPadOS 15.4 より前の Safari 向け
 if (!Array.prototype.at) Array.prototype.at = function (n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return this[n]; };
 
-const VERSION = "01/02 10:17 72c021b";
+const VERSION = "01/02 10:25 4de40ab";
 /* ---------- サンバーシ 画面と進行 ----------
    1台で3人（となりの ひとと）／テレビ電話で遠隔（とおくの ひとと）。
    効果音（sfx.js）と はでな演出（fx.js）は テレビ電話リバーシのものを そのまま使う。 */
@@ -3892,6 +3902,7 @@ const VERSION = "01/02 10:17 72c021b";
     lostTimer = setTimeout(() => { if (!NET.open) endBy(seatsOf, "と つながらなくなったので おわります"); }, GRACE);
   });
   NET.on("open", () => {
+    NATIVE.endCall();   // 電話の 着信から はいったときは 電話の 画面を 閉じる
     clearTimeout(lostTimer); waiting.delete("host"); showWaiting();
     $("netNote").classList.remove("show");
     if (wasLost && started) { wasLost = false; banner("つながったよ！ つづきから やろう", 1600); }
@@ -4178,10 +4189,18 @@ const VERSION = "01/02 10:17 72c021b";
       if (x.st === "in") continue;
       x.st = "call"; lobby();
       const r = await PEOPLE.call(x.pid, "サンバーシ", `${myName}が さそっています。タップして はいってね`, url);
-      x.st = r && r.ok ? "sent" : "nopush"; lobby();
+      x.st = r && r.ok ? (r.how === "phone" ? "phone" : "sent") : "nopush"; lobby();
     }
   }
-  const ST = { call: "よびだし中…", sent: "しらせました", nopush: "通知が とどきません", in: "はいった！", no: "いまは むり" };
+  const ST = { call: "よびだし中…", sent: "しらせました", phone: "電話で よびだし中…", answered: "でました！ ひらくのを まっています", focus: "集中モードで 鳴りませんでした（LINEで よんでね）", nopush: "通知が とどきません", in: "はいった！", no: "いまは むり" };
+  // 電話の 着信の ようす（中継の wait の 返事）を 名簿に 反映する（2027-01-02）
+  function applyRings() {
+    for (const g of PEOPLE.rings) {
+      const x = invited.find(y => y.pid === g.id); if (!x || x.st === "in" || x.st === "no" || x.st === g.st) continue;
+      if (g.st === "no") { hostMsg({ t: "decline", pid: g.id, names: x.names }, ""); continue; }
+      if (["phone", "answered", "focus"].includes(g.st) && ["call", "sent", "phone", "answered", "nopush"].includes(x.st)) { x.st = g.st; lobby(); }
+    }
+  }
   const hostName = (new URLSearchParams(location.search).get("n") || "").slice(0, 20);
   const isInv = new URLSearchParams(location.search).get("inv") === "1";
   // さそわれた側：大きな字で 手順を2つだけ
@@ -4268,6 +4287,7 @@ const VERSION = "01/02 10:17 72c021b";
     const mine = roster.reduce((t, r) => t + r.seats.length, 0);
     const others = await PEOPLE.wait(to, NET.room, mine, roster[0].names);
     if (mode !== "host" || started) return;
+    applyRings();
     const hit = roster.length === 1 && others.find(o => (o.n | 0) > mine || ((o.n | 0) === mine && PEOPLE.pid > o.id));
     if (hit) return goJoin(hit, roster[0].seats.length, roster[0].names, invited);
     holdT = setTimeout(holdWait, 5000);

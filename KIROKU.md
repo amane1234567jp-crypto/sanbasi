@@ -144,3 +144,17 @@
 - play.html は アプリの外（RVNative なし、127.0.0.1・localhost 以外）で ひらくと 案内ページへ。試験は play.html に 変えた（tests の BASE）。
 - 試験：案内ページ（招待文・ボタンの リンク・iPhone は Google Play を かくす）、people・extra・media・remote 1,1,1 OK。
 - ★まだ：ソースは 公開リポジトリの まま（リバーシと 同じく 非公開リポジトリへ 移すには 新しい 非公開リポジトリが 要る）。ストアの 規約・サポートの URL（legal/）は そのまま 使える。
+
+## 2027-01-02 コンピューター対戦・お誘いの番号・iPhone の 電話のような 着信（あまねさん「お誘い番号、電話のようになるシステム、コンピュータ対戦までを入れてください」）
+- 決めた こと（あまねさん）：コンピューターは「ひとり＋コンピューター2台」。電話の 着信は iPhone を 先に、Android は Firebase の 設定が できてから（当面は 通知）。
+- コンピューター（src/cpu.js、build.py の __CPU__）：8段階。Lv1 少なく返す／2 でたらめ／3 たくさん返す（35% でたらめ）／4 たくさん返す／5 ＋外周／6 つぎの人まで読む（石の数）／7 同じく 石の数・置ける数・外周／8 Lv7＋終盤 10マス 読みきり。
+  3人だと 深く 読んでも（2人とも 自分を ねらう 前提が 外れて）強く ならなかった。強さの 順（src/cpu.test.js、N+1 が N×2 と 打って 五分なら33%）：2>1 80〜92%、3>2 83%、4>3 53%、5>4 37%、6>5 47%、7>6 61%、8>7 56%。Lv8 の 1手は 最大 0.3秒。
+  app.js：はじめの画面「コンピューターと あそぶ（レベル N）」→ レベル選択（ひらいた ものだけ）。あなた＝くろ（席0）、CPU＝しろ・あか。1局ごと、ひとりで 1位なら 勝ち → 次が ひらく（CFG.cpu {open,last,best}）。終わりの 札：つぎの レベルへ／もういちど／レベルを さげる（負け）／レベルを えらぶ／つぎは 家族と たいせんしてみよう。先手は 局ごとに まわる。メニューに「レベルを えらぶ」。
+- お誘いの番号：中継 sb-push v3 に code／redeem（表 sb_codes・sb_code_tries。24時間・4人まで・まちがいは 通信元ごとに 1時間 20回）。
+  とうろくの 画面に 番号（文面にも、リンクに &c=）。はじめの画面（まだ だれも 登録していない 人）と「だれと あそぶ？」に「お誘いの番号を入れる」（名前が まだなら 先に 人数・名前）。案内ページは c が あれば 番号を 大きく 出す。殻の openFromLink も c を 通す。
+- iPhone の 電話のような 着信：app/modules/sb-call（iOS だけ。リバーシ rv-call を 小さくした。PushKit＋CallKit、45秒、3秒ごと ringcheck、拒否＝decline、応答＝URL を 10分 おぼえる、ロック中は「ロックを はずして アプリを ひらいてね」）。
+  app.json に UIBackgroundModes voip。殻：RVNative.phone、voip／cred／endCall の やりとり、onAnswer・前に もどったら takeAnswer。
+  中継 sb-push v4：reg に voip（sb_devices.voip）、call は voip が あれば APNs へ VoIP（鍵は rv_config の apns_*＝リバーシと 共用・チーム ZGYPGQ9WPN、topic com.uchinoaji.sanbasi.voip）＝ sb_rings に ring、だめな 宛先は 消して 通知へ。ringcheck／decline／answered／note(focusblock)、wait の 返事に rings、unwait で 鳴っているのを 止める。
+  ゲーム：よんだ人の 札に「電話で よびだし中…／でました！／集中モードで 鳴りませんでした」、着信で ことわったら「いまは むり」。つながったら 電話の 画面を 閉じる。
+- 試験：cpu-e2e・code-e2e・ring-e2e（新規・ALL OK）、people・meet・leave・extra・media・remote 1,1,1・rules OK。本物の 中継で reg・code・ringcheck が 動くのを 確かめた（試しの 端末 zzTestCodeDevice01 が sb_devices・sb_codes に 残っている。消すのは あまねさんの 確認待ち）。
+- 1.0.0 ビルド 6／versionCode 3。

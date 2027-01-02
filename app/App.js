@@ -17,6 +17,7 @@ import * as Notifications from "expo-notifications";
 import { setAudioModeAsync } from "expo-audio";
 import { unzip } from "react-native-zip-archive";
 import Server from "@dr.pogodin/react-native-static-server";
+import SbCall from "./modules/sb-call";   // iPhone の 電話のような 着信（2027-01-02）。Android・古いビルドでは null
 const { storeScript } = require("./storeBridge");
 
 const WEB_ZIP = require("./assets/web.zip");
@@ -155,6 +156,28 @@ export default function App() {
       ensureServer().catch(() => { }).then(() => { setQuery("?" + keep.toString()); setKey(k => k + 1); });
     } catch (e) { }
   }, []);
+  // 電話の 着信に 出た（CallKit）：その よびだしの URL で ゲームを 開きなおす
+  const openFromAnswer = useCallback(async () => {
+    try {
+      const url = SbCall && SbCall.takeAnswer ? SbCall.takeAnswer() : "";
+      if (!url) return;
+      const q = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+      await ensureServer().catch(() => { });   // 着信で 起きた ときは サーバーが 止まって いることが ある
+      setQuery(q); setKey(k => k + 1);
+    } catch (e) { }
+  }, []);
+  useEffect(() => {
+    openFromAnswer();
+    const a = AppState.addEventListener("change", st => { if (st === "active") openFromAnswer(); });
+    let e1 = null, e2 = null;
+    try {
+      if (SbCall && SbCall.addListener) {
+        e1 = SbCall.addListener("onAnswer", () => setTimeout(openFromAnswer, 300));
+        e2 = SbCall.addListener("onToken", ev => send({ t: "voip", voip: (ev && ev.voip) || "" }));
+      }
+    } catch (e) { }
+    return () => { a.remove(); try { e1 && e1.remove(); e2 && e2.remove(); } catch (e) { } };
+  }, [openFromAnswer]);
   useEffect(() => {
     Linking.getInitialURL().then(openFromLink).catch(() => { });
     const sub = Linking.addEventListener("url", e => openFromLink(e && e.url));
@@ -195,11 +218,14 @@ export default function App() {
     else if (m.t === "needPush") { try { await getPushToken(true); } catch (err) { send({ t: "denied" }); } }
     else if (m.t === "pushIfGranted") { try { await getPushToken(false); } catch (err) { } }
     else if (m.t === "needMedia") { await askMedia(); }
+    else if (m.t === "voip") { let v = ""; try { v = SbCall ? SbCall.voipToken() : ""; } catch (err) { } send({ t: "voip", voip: v }); }
+    else if (m.t === "cred") { try { SbCall && SbCall.setCred(String(m.id || ""), String(m.secret || ""), String(m.api || "")); } catch (err) { } }
+    else if (m.t === "endCall") { try { SbCall && SbCall.endCall(); } catch (err) { } }
     else if (m.t === "appSettings") { try { await Linking.openSettings(); } catch (err) { } }
     else if (m.t === "open") { try { await Linking.openURL(m.url); } catch (err) { } }
   };
 
-  const boot = `window.RVNative = ${JSON.stringify({ platform: Platform.OS, version: APP_VER, push: PUSH_READY })};` + storeScript(snap.current) + " true;";
+  const boot = `window.RVNative = ${JSON.stringify({ platform: Platform.OS, version: APP_VER, push: PUSH_READY, phone: !!SbCall })};` + storeScript(snap.current) + " true;";
 
   if (err) return <View style={st.center}><Text style={st.msg}>ゲームを よみこめませんでした。{"\n"}アプリを いちど とじて、もう一度ひらいてください。{"\n\n"}{err}</Text></View>;
   if (!origin) return <View style={st.center}><Text style={st.msg}>じゅんびちゅう…</Text></View>;

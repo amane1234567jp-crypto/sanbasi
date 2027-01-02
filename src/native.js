@@ -14,6 +14,11 @@ const NATIVE = (() => {
     // Android：カメラ・マイクの許可を 殻で先にもらう（WebView の中だけでは 許可の画面が出ない）
     async media() { if (!this.android) return; post({ t: "needMedia" }); await wait("media", 60000); },
     open(url) { post({ t: "open", url }); },
+    // iPhone の 電話のような 着信（2027-01-02）：PushKit の 宛先（なければ ""）。殻に しくみが ないときは すぐ ""
+    async voip() { if (!on || !window.RVNative.phone) return ""; post({ t: "voip" }); const r = await wait("voip", 2500); return (r && r.voip) || ""; },
+    // 着信の 画面から 中継に「いまは むり」などを 送るための 名乗りを 殻に わたす
+    cred(id, secret, api) { if (on && window.RVNative.phone) post({ t: "cred", id, secret, api }); },
+    endCall() { if (on && window.RVNative.phone) post({ t: "endCall" }); },
     // アプリの 設定画面（カメラ・マイクを オンに する）
     settings() { post({ t: "appSettings" }); },
     // 通知のトークン（アプリで 通知を許可したときだけ）。ask=true で 許可を聞く

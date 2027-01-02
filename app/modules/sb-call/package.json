@@ -1,0 +1,9 @@
+{
+  "name": "sb-call",
+  "version": "0.1.0",
+  "description": "サンバーシ：iPhone の 電話のような 着信（PushKit＋CallKit）。ビデオ通話リバーシの rv-call から",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "author": "uchinoaji",
+  "homepage": "https://amane1234567jp-crypto.github.io/sanbasi/"
+}

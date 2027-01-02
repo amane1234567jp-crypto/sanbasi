@@ -18,3 +18,9 @@ revoke all on sb_code_tries from anon, authenticated;
 grant select, insert, update, delete on sb_codes to service_role;
 grant select, insert, update, delete on sb_code_tries to service_role;
 grant usage, select on sequence sb_code_tries_id_seq to service_role;
+-- 2027-01-02 iPhone の 電話のような 着信
+alter table sb_devices add column if not exists voip text;
+create table if not exists sb_rings (from_id text not null, to_id text not null, state text not null default 'ring', at timestamptz not null default now(), primary key (from_id, to_id));
+alter table sb_rings enable row level security;
+revoke all on sb_rings from anon, authenticated;
+grant select, insert, update, delete on sb_rings to service_role;

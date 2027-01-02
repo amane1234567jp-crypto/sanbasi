@@ -10,6 +10,11 @@
 //   POST {op:"unwait",  id, secret}                  … 待つのを やめた（2026-11-24：おなじころに よびあっても つながるように）
 //   POST {op:"code",    id, secret, names}            … お誘いの番号（6けた・24時間・4人まで）を もらう。まだ使える番号が あれば 同じ番号（2027-01-02、リバーシから）
 //   POST {op:"redeem",  id, secret, code, names}      … お誘いの番号を入れた：番号を出した人に「とうろく」を伝える（accept と同じ）。{pid, names} を返す
+// 電話のような 着信（2027-01-02、iPhone だけ。リバーシ rv-push から）：
+//   reg に voip（PushKit の 宛先）を のせると、call は 通知ではなく 電話の 着信（CallKit）に なる。鍵は rv_config（apns_p8・apns_key_id・apns_team_id。リバーシと 共用）
+//   POST {op:"ringcheck", id, secret, from}           … 着信中の 端末：from は まだ よんでいるか（{live}）
+//   POST {op:"decline"|"answered"|"note", id, secret, to, note?} … 着信の 端末から：いまは むり／でた／集中モードで 鳴らなかった（focusblock）
+//   wait の 返事に rings（よんだ人ごとの ようす：phone／no／answered／focus）をつける。unwait で 鳴っている 着信は 止まる
 // （Supabase に デプロイ済み：uchinoaji プロジェクトの sb-push。この控えと 中身は同じ）
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -41,6 +46,32 @@ async function expoSend(to: string, title: string, body: string, data: Record<st
 }
 const joined = (n: string[]) => n.join("・") || "あいて";
 
+// iPhone の 電話のような 着信（PushKit の VoIP 通知）を APNs に 直接 送る
+const BUNDLE = "com.uchinoaji.sanbasi";
+const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+let apnsJwt = "", apnsAt = 0;
+async function apnsToken() {
+  if (apnsJwt && Date.now() - apnsAt < 40 * 60e3) return apnsJwt;
+  const { data } = await db.from("rv_config").select("k,v").in("k", ["apns_p8", "apns_key_id", "apns_team_id"]);
+  const c = Object.fromEntries((data || []).map((r: any) => [r.k, r.v]));
+  const pem = String(c.apns_p8 || "").replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), ch => ch.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const enc = (o: unknown) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+  const head = enc({ alg: "ES256", kid: c.apns_key_id }), body = enc({ iss: c.apns_team_id, iat: Math.floor(Date.now() / 1000) });
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(head + "." + body)));
+  apnsJwt = head + "." + body + "." + b64u(sig); apnsAt = Date.now();
+  return apnsJwt;
+}
+async function sendVoip(token: string, payload: Record<string, unknown>) {
+  const r = await fetch(`https://api.push.apple.com/3/device/${token}`, { method: "POST", headers: {
+    authorization: "bearer " + await apnsToken(), "apns-topic": BUNDLE + ".voip", "apns-push-type": "voip", "apns-priority": "10",
+    "apns-expiration": String(Math.floor(Date.now() / 1000) + 45) }, body: JSON.stringify({ aps: {}, ...payload }) });
+  const t = await r.text().catch(() => "");
+  return { status: r.status, reason: (() => { try { return JSON.parse(t).reason || ""; } catch { return t.slice(0, 60); } })() };
+}
+const RING_ST: Record<string, string> = { decline: "no", answered: "answered", note: "focus" };
+
 // 「とうろく」を 相手（to）に 伝える（accept と redeem で つかう）
 async function pairUp(to: string, fromId: string, names: string[], url: string) {
   const { error } = await db.from("sb_pending").upsert({ to_id: to, from_id: fromId, names, at: new Date().toISOString() }, { onConflict: "to_id,from_id" });
@@ -61,6 +92,7 @@ async function handle(b: Record<string, any>, ip: string) {
     const row: Record<string, unknown> = { id: b.id, secret_hash: h, names: namesOf(b.names), updated_at: new Date().toISOString() };
     if (typeof b.expo === "string" && /^Expo(nent)?PushToken\[[A-Za-z0-9_-]+\]$/.test(b.expo)) row.expo = b.expo;
     else if (b.clear) row.expo = null;
+    if (typeof b.voip === "string" && /^[0-9a-f]{64,200}$/.test(b.voip)) row.voip = b.voip;
     const { error: e2 } = await db.from("sb_devices").upsert(row);
     if (e2) return [500, { error: e2.message }];
     return [200, { ok: true, push: !!row.expo || (!!cur && !b.clear) }];
@@ -118,7 +150,11 @@ async function handle(b: Record<string, any>, ip: string) {
   if (b.op === "wait" || b.op === "peek" || b.op === "unwait") {
     const m = await me(b.id, b.secret);
     if (!m) return [403, { error: "who" }];
-    if (b.op === "unwait") { await db.from("sb_waits").delete().eq("host_id", m.id); return [200, { ok: true }]; }
+    if (b.op === "unwait") {
+      await db.from("sb_waits").delete().eq("host_id", m.id);
+      await db.from("sb_rings").update({ state: "cancel" }).eq("from_id", m.id).eq("state", "ring");
+      return [200, { ok: true }];
+    }
     const fresh = new Date(Date.now() - 20e3).toISOString();
     let q = db.from("sb_waits").select("host_id,room,n,names,at").contains("to_ids", [m.id]).gt("at", fresh).neq("host_id", m.id);
     if (b.op === "wait") {
@@ -132,7 +168,12 @@ async function handle(b: Record<string, any>, ip: string) {
     // ついでに 古い待ちを そうじ（1時間より前）
     if (Math.random() < 0.05) await db.from("sb_waits").delete().lt("at", new Date(Date.now() - 3600e3).toISOString());
     const { data } = await q.order("at", { ascending: false }).limit(5);
-    return [200, { ok: true, others: (data || []).map((r: any) => ({ id: r.host_id, room: r.room, n: r.n, names: r.names })) }];
+    let rings: unknown[] = [];
+    if (b.op === "wait") {
+      const { data: rg } = await db.from("sb_rings").select("to_id,state").eq("from_id", m.id).gt("at", new Date(Date.now() - 10 * 60e3).toISOString());
+      rings = (rg || []).map((r: any) => ({ id: r.to_id, st: r.state === "ring" ? "phone" : r.state }));
+    }
+    return [200, { ok: true, others: (data || []).map((r: any) => ({ id: r.host_id, room: r.room, n: r.n, names: r.names })), rings }];
   }
   if (b.op === "call") {
     const from = await me(b.id, b.secret);
@@ -143,7 +184,19 @@ async function handle(b: Record<string, any>, ip: string) {
     const fresh = now - since > 3600e3, calls = fresh ? 1 : from.calls + 1;
     if (calls > 60) return [429, { error: "too many" }];
     await db.from("sb_devices").update({ calls, calls_since: fresh ? new Date().toISOString() : from.calls_since }).eq("id", from.id);
-    const { data: to } = await db.from("sb_devices").select("id,expo").eq("id", b.to).maybeSingle();
+    const { data: to } = await db.from("sb_devices").select("id,expo,voip").eq("id", b.to).maybeSingle();
+    if (to && to.voip) {
+      // iPhone：電話のような 着信。だめな 宛先（アプリを 消した など）なら 消して 通知へ
+      try {
+        const r = await sendVoip(to.voip, { sbcall: 1, from: from.id, name: joined(namesOf(from.names)), url: clip(b.url, 400), at: now });
+        if (r.status === 200) {
+          await db.from("sb_rings").upsert({ from_id: from.id, to_id: to.id, state: "ring", at: new Date().toISOString() }, { onConflict: "from_id,to_id" });
+          return [200, { ok: true, how: "phone" }];
+        }
+        if (r.status === 410 || r.reason === "BadDeviceToken" || r.reason === "Unregistered" || r.reason === "DeviceTokenNotForTopic") await db.from("sb_devices").update({ voip: null }).eq("id", to.id);
+        console.log(JSON.stringify({ op: "voip", status: r.status, reason: r.reason, to: String(to.id).slice(0, 6) }));
+      } catch (e) { console.log(JSON.stringify({ op: "voip", error: String(e).slice(0, 120) })); }
+    }
     if (!to || !to.expo) return [200, { ok: false, reason: "nosub" }];
     try {
       const res = await expoSend(to.expo, clip(b.title, 60) || "サンバーシ", clip(b.body, 120), { url: clip(b.url, 400), tag: clip(b.tag, 40), from: from.id, at: now }, 600);
@@ -151,6 +204,22 @@ async function handle(b: Record<string, any>, ip: string) {
       if (res === "DeviceNotRegistered") { await db.from("sb_devices").update({ expo: null }).eq("id", to.id); return [200, { ok: false, reason: "gone" }]; }
       return [200, { ok: false, reason: "expo " + res }];
     } catch (e) { return [200, { ok: false, reason: "expo net" }]; }
+  }
+  if (b.op === "ringcheck") {
+    const m = await me(b.id, b.secret);
+    if (!m) return [403, { error: "who" }];
+    if (!ok(b.from)) return [400, { error: "bad from" }];
+    const { data } = await db.from("sb_rings").select("state,at").eq("from_id", b.from).eq("to_id", m.id).maybeSingle();
+    const live = !!data && data.state === "ring" && Date.now() - new Date(data.at).getTime() < 60e3;
+    return [200, { ok: true, live }];
+  }
+  if (b.op === "decline" || b.op === "answered" || b.op === "note") {
+    const m = await me(b.id, b.secret);
+    if (!m) return [403, { error: "who" }];
+    if (!ok(b.to)) return [400, { error: "bad to" }];
+    if (b.op === "note" && b.note !== "focusblock") return [200, { ok: true }];
+    await db.from("sb_rings").update({ state: RING_ST[b.op] }).eq("from_id", b.to).eq("to_id", m.id);
+    return [200, { ok: true }];
   }
   return [400, { error: "op" }];
 }

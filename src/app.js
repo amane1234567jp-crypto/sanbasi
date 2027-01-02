@@ -407,6 +407,7 @@
     lostTimer = setTimeout(() => { if (!NET.open) endBy(seatsOf, "と つながらなくなったので おわります"); }, GRACE);
   });
   NET.on("open", () => {
+    NATIVE.endCall();   // 電話の 着信から はいったときは 電話の 画面を 閉じる
     clearTimeout(lostTimer); waiting.delete("host"); showWaiting();
     $("netNote").classList.remove("show");
     if (wasLost && started) { wasLost = false; banner("つながったよ！ つづきから やろう", 1600); }
@@ -693,10 +694,18 @@
       if (x.st === "in") continue;
       x.st = "call"; lobby();
       const r = await PEOPLE.call(x.pid, "サンバーシ", `${myName}が さそっています。タップして はいってね`, url);
-      x.st = r && r.ok ? "sent" : "nopush"; lobby();
+      x.st = r && r.ok ? (r.how === "phone" ? "phone" : "sent") : "nopush"; lobby();
     }
   }
-  const ST = { call: "よびだし中…", sent: "しらせました", nopush: "通知が とどきません", in: "はいった！", no: "いまは むり" };
+  const ST = { call: "よびだし中…", sent: "しらせました", phone: "電話で よびだし中…", answered: "でました！ ひらくのを まっています", focus: "集中モードで 鳴りませんでした（LINEで よんでね）", nopush: "通知が とどきません", in: "はいった！", no: "いまは むり" };
+  // 電話の 着信の ようす（中継の wait の 返事）を 名簿に 反映する（2027-01-02）
+  function applyRings() {
+    for (const g of PEOPLE.rings) {
+      const x = invited.find(y => y.pid === g.id); if (!x || x.st === "in" || x.st === "no" || x.st === g.st) continue;
+      if (g.st === "no") { hostMsg({ t: "decline", pid: g.id, names: x.names }, ""); continue; }
+      if (["phone", "answered", "focus"].includes(g.st) && ["call", "sent", "phone", "answered", "nopush"].includes(x.st)) { x.st = g.st; lobby(); }
+    }
+  }
   const hostName = (new URLSearchParams(location.search).get("n") || "").slice(0, 20);
   const isInv = new URLSearchParams(location.search).get("inv") === "1";
   // さそわれた側：大きな字で 手順を2つだけ
@@ -783,6 +792,7 @@
     const mine = roster.reduce((t, r) => t + r.seats.length, 0);
     const others = await PEOPLE.wait(to, NET.room, mine, roster[0].names);
     if (mode !== "host" || started) return;
+    applyRings();
     const hit = roster.length === 1 && others.find(o => (o.n | 0) > mine || ((o.n | 0) === mine && PEOPLE.pid > o.id));
     if (hit) return goJoin(hit, roster[0].seats.length, roster[0].names, invited);
     holdT = setTimeout(holdWait, 5000);

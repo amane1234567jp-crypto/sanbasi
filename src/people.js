@@ -31,9 +31,13 @@ const PEOPLE = (() => {
     ready: null,
     reg(askPush) {
       const job = (async () => {
-        let expo = null;
-        if (NATIVE.on) expo = await NATIVE.pushToken(askPush);
-        const r = await this.api("reg", { names: (CFG.names || []).filter(Boolean), expo: expo || undefined });
+        let expo = null, voip = "";
+        if (NATIVE.on) { voip = await NATIVE.voip(); expo = await NATIVE.pushToken(askPush && !voip); }   // iPhone は 電話の 着信なら 通知の 許可が いらない
+        const r = await this.api("reg", { names: (CFG.names || []).filter(Boolean), expo: expo || undefined, voip: voip || undefined });
+        NATIVE.cred(CFG.pid, CFG.psec, RELAY);
+        this.phone = !!voip;
+        // はじめての 起動では PushKit の 宛先が まだ ないことが ある：少し あとで 1回だけ 登録しなおす
+        if (NATIVE.on && window.RVNative.phone && !voip && !this.voipRetry) { this.voipRetry = true; setTimeout(() => this.reg(false), 8000); }
         this.push = !!expo; return r;
       })();
       this.ready = job; return job;
@@ -65,7 +69,8 @@ const PEOPLE = (() => {
     call(to, title, body, url) { return this.api("call", { to, title, body, url, tag: "sb-play" }); },
     /* 待ちあわせ（2026-11-24。リバーシ 1.0.8 の 3人版）：よんだ人を 自分の部屋で待っている、と 5秒ごとに 中継へ。
        wait → 自分が よんだ人のうち、自分を待っている人（20秒以内）を others で返す。peek → 自分を待っている人 ぜんぶ */
-    async wait(to, room, n, names) { const r = await this.api("wait", { to, room, n, names }); return (r && r.others) || []; },
+    rings: [],   // よんだ人ごとの 電話の ようす（{id, st：phone／no／answered／focus}）
+    async wait(to, room, n, names) { const r = await this.api("wait", { to, room, n, names }); this.rings = (r && r.rings) || []; return (r && r.others) || []; },
     async peek() { try { await this.ready; } catch (e) { } const r = await this.api("peek"); return (r && r.others) || []; },
     unwait() { try { fetch(RELAY, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "unwait", id: CFG.pid, secret: CFG.psec }) }).catch(() => { }); } catch (e) { } },
     // とうろくリンク（だれが開いても この端末と とうろくされる。LINE のグループに送ってよい）
