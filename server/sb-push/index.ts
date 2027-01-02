@@ -8,6 +8,8 @@
 //                                                    to のうち 自分を待っている人（20秒以内）を others で返す
 //   POST {op:"peek",    id, secret}                  … 自分を 待っている人 ぜんぶ（others：[{id, room, n, names}]）
 //   POST {op:"unwait",  id, secret}                  … 待つのを やめた（2026-11-24：おなじころに よびあっても つながるように）
+//   POST {op:"code",    id, secret, names}            … お誘いの番号（6けた・24時間・4人まで）を もらう。まだ使える番号が あれば 同じ番号（2027-01-02、リバーシから）
+//   POST {op:"redeem",  id, secret, code, names}      … お誘いの番号を入れた：番号を出した人に「とうろく」を伝える（accept と同じ）。{pid, names} を返す
 // （Supabase に デプロイ済み：uchinoaji プロジェクトの sb-push。この控えと 中身は同じ）
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -39,7 +41,17 @@ async function expoSend(to: string, title: string, body: string, data: Record<st
 }
 const joined = (n: string[]) => n.join("・") || "あいて";
 
-async function handle(b: Record<string, any>) {
+// 「とうろく」を 相手（to）に 伝える（accept と redeem で つかう）
+async function pairUp(to: string, fromId: string, names: string[], url: string) {
+  const { error } = await db.from("sb_pending").upsert({ to_id: to, from_id: fromId, names, at: new Date().toISOString() }, { onConflict: "to_id,from_id" });
+  if (error) return error.message;
+  const { data: t } = await db.from("sb_devices").select("expo").eq("id", to).maybeSingle();
+  if (t && t.expo) { try { await expoSend(t.expo, "サンバーシ", `${joined(names)}が とうろく しました`, { url: clip(url, 400), tag: "sb-accept", from: fromId, at: Date.now() }, 3600); } catch (e) { } }
+  return "";
+}
+const CODE_USES = 4;
+
+async function handle(b: Record<string, any>, ip: string) {
   if (b.op === "reg") {
     if (!ok(b.id) || !ok(b.secret)) return [400, { error: "bad id" }];
     const h = await sha(b.secret);
@@ -58,11 +70,43 @@ async function handle(b: Record<string, any>) {
     if (!from) return [403, { error: "who" }];
     if (!ok(b.to) || b.to === from.id) return [400, { error: "bad to" }];
     const names = namesOf(b.names).length ? namesOf(b.names) : namesOf(from.names);
-    const { error } = await db.from("sb_pending").upsert({ to_id: b.to, from_id: from.id, names, at: new Date().toISOString() }, { onConflict: "to_id,from_id" });
-    if (error) return [500, { error: error.message }];
-    const { data: to } = await db.from("sb_devices").select("expo").eq("id", b.to).maybeSingle();
-    if (to && to.expo) { try { await expoSend(to.expo, "サンバーシ", `${joined(names)}が とうろく しました`, { url: clip(b.url, 400), tag: "sb-accept", from: from.id, at: Date.now() }, 3600); } catch (e) { } }
+    const err = await pairUp(b.to, from.id, names, b.url);
+    if (err) return [500, { error: err }];
     return [200, { ok: true }];
+  }
+  if (b.op === "code") {
+    const m = await me(b.id, b.secret);
+    if (!m) return [403, { error: "who" }];
+    await db.from("sb_codes").delete().lt("at", new Date(Date.now() - 24 * 3600e3).toISOString());
+    const names = namesOf(b.names).length ? namesOf(b.names) : namesOf(m.names);
+    // あと1時間 以上 使える番号が あれば それを返す（何度 さそう画面を 開いても 同じ番号）
+    const { data: cur } = await db.from("sb_codes").select("code,uses").eq("host_id", m.id).lt("uses", CODE_USES).gt("at", new Date(Date.now() - 23 * 3600e3).toISOString()).order("at", { ascending: false }).limit(1).maybeSingle();
+    if (cur) { await db.from("sb_codes").update({ names }).eq("code", cur.code); return [200, { ok: true, code: cur.code }]; }
+    for (let i = 0; i < 8; i++) {
+      const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+      const { error } = await db.from("sb_codes").insert({ code, host_id: m.id, names });
+      if (!error) return [200, { ok: true, code }];
+    }
+    return [500, { error: "code" }];
+  }
+  if (b.op === "redeem") {
+    const from = await me(b.id, b.secret);
+    if (!from) return [403, { error: "who" }];
+    const code = String(b.code || "").replace(/\D/g, "");
+    if (!/^[0-9]{6}$/.test(code)) return [400, { error: "bad code" }];
+    // 当てずっぽう よけ：まちがいは 通信元ごとに 1時間 20回まで
+    await db.from("sb_code_tries").delete().lt("at", new Date(Date.now() - 3600e3).toISOString());
+    const { count } = await db.from("sb_code_tries").select("id", { count: "exact", head: true }).eq("ip", ip);
+    if ((count || 0) >= 20) return [429, { error: "too many" }];
+    const { data: row } = await db.from("sb_codes").select("code,host_id,names,uses").eq("code", code).gt("at", new Date(Date.now() - 24 * 3600e3).toISOString()).maybeSingle();
+    if (!row) { await db.from("sb_code_tries").insert({ ip }); return [200, { ok: false, reason: "nocode" }]; }
+    if (row.host_id === from.id) return [200, { ok: false, reason: "self" }];
+    if (row.uses >= CODE_USES) return [200, { ok: false, reason: "used" }];
+    await db.from("sb_codes").update({ uses: row.uses + 1 }).eq("code", code);
+    const names = namesOf(b.names).length ? namesOf(b.names) : namesOf(from.names);
+    const err = await pairUp(row.host_id, from.id, names, "");
+    if (err) return [500, { error: err }];
+    return [200, { ok: true, pid: row.host_id, names: row.names || [] }];
   }
   if (b.op === "pending") {
     const m = await me(b.id, b.secret);
@@ -119,7 +163,8 @@ Deno.serve(async req => {
   let status = 500, body: unknown = { error: "server" };
   try {
     const b = await req.json();
-    [status, body] = (await handle(b)) as [number, unknown];
+    const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim().slice(0, 60);
+    [status, body] = (await handle(b, ip)) as [number, unknown];
     if (status >= 400) console.log(JSON.stringify({ op: b && b.op, status, error: (body as any) && (body as any).error, id: String((b && b.id) || "").slice(0, 6), to: String((b && b.to) || "").slice(0, 6) }));
   } catch (e) { body = { error: String(e).slice(0, 200) }; console.log(JSON.stringify({ status: 500, error: String(e).slice(0, 200) })); }
   return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });

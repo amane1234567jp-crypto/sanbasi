@@ -6,3 +6,15 @@ alter table sb_pending enable row level security;
 create table if not exists sb_waits (host_id text primary key, to_ids text[] not null, room text not null, n int not null default 1, names jsonb not null default '[]'::jsonb, at timestamptz not null default now());
 alter table sb_waits enable row level security;
 grant select, insert, update, delete on sb_waits to service_role;
+-- 2027-01-02 お誘いの番号（リバーシの rv_codes を 3人向けに。24時間・4人まで）
+create table if not exists sb_codes (code text primary key check (code ~ '^[0-9]{6}$'), host_id text not null, names jsonb not null default '[]'::jsonb, uses int not null default 0, at timestamptz not null default now());
+create index if not exists sb_codes_host on sb_codes (host_id, at desc);
+create table if not exists sb_code_tries (id bigserial primary key, ip text not null default '', at timestamptz not null default now());
+create index if not exists sb_code_tries_ip on sb_code_tries (ip, at desc);
+alter table sb_codes enable row level security;
+alter table sb_code_tries enable row level security;
+revoke all on sb_codes from anon, authenticated;
+revoke all on sb_code_tries from anon, authenticated;
+grant select, insert, update, delete on sb_codes to service_role;
+grant select, insert, update, delete on sb_code_tries to service_role;
+grant usage, select on sequence sb_code_tries_id_seq to service_role;

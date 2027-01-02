@@ -493,8 +493,10 @@
       <button class="big2" id="goNear">1だいで あそぶ</button>
       <button class="big2" id="goCpu">コンピューターと あそぶ<span class="lvTag">レベル ${Object.assign({ last: 1 }, CFG.cpu || {}).last}</span></button>
       <div class="sub">とおくの ひとと：テレビでんわで かおを みながら あそべます</div>
+      ${people().length ? "" : '<button class="small" id="goCode">お誘いの番号を入れる</button>'}
       <button class="small" id="goSet">おとなの せってい</button><div class="ver">版 ${VERSION}</div></div>`);
     $("goSet").onclick = () => settings(startScreen);
+    if ($("goCode")) $("goCode").onclick = () => { audio(); codeStart(startScreen); };
     pollPending();
     $("goNear").onclick = () => { audio(); keepAwake(); mode = "solo"; mySeats = new Set([0, 1, 2]); started = true; hideOverlay(); newGame(); };
     $("goFar").onclick = () => { audio(); keepAwake(); pickCount(n => askNames(n, names => chooser(n, names))); };
@@ -549,7 +551,9 @@
           ${need <= 0 ? `<button class="big1" id="goPlay">${esc(chosen)}を よぶ</button>` : ""}`
         : `<div class="sub big" id="chooserList">まだ だれも いません</div><button class="big1" id="goOther">ひとを さそう</button>`}
         ${list.length ? '<button class="small" id="goOther">ほかの ひとを さそう</button>' : ""}
+        <button class="small" id="goCode2">お誘いの番号を入れる</button>
         <button class="small" id="goBack">もどる</button></div>`);
+      $("goCode2").onclick = () => codeStart(() => chooser(n, names));
       document.querySelectorAll(".person").forEach(b => b.onclick = () => { const p = b.dataset.pid; sel.has(p) ? sel.delete(p) : sel.add(p); draw(); });
       document.querySelectorAll(".waitIn").forEach(b => b.onclick = () => goJoin(waits[+b.dataset.k], n, names, []));
       if ($("goPlay")) $("goPlay").onclick = () => { if (!sel.size || need > 0) return; const inv = list.filter(x => sel.has(x.pid)).map(x => ({ pid: x.pid, names: x.names, st: "call" })); startHost(n, names, inv); };
@@ -559,12 +563,59 @@
     chooserRedraw = draw; draw(); pollPending();
   }
   // とうろく用の リンクを 送る画面
-  function regScreen(back) {
+  async function regScreen(back) {
     PEOPLE.reg(true);
     const me = (CFG.names || []).filter(Boolean).join("・");
     pendStart();
-    sendScreen({ title: "相手を登録する", lead: "このリンクを開いた人と、この端末が登録されます。<b>LINEのグループに送れば、何人でも</b>登録できます。",
-      def: MSG.regBody(me), key: "regMsg", url: PEOPLE.regURL(), back, sent: pendStart });
+    overlay(`<div class="card"><h2>じゅんびしています…</h2></div>`);
+    const code = await PEOPLE.code();   // お誘いの番号（2027-01-02）。もらえなければ リンクだけ
+    sendScreen({ title: "相手を登録する", lead: "このリンクを開いた人と、この端末が登録されます。<b>LINEのグループに送れば、何人でも</b>登録できます。"
+      + (code ? `<div class="codeBox">お誘いの番号 <b>${code}</b><br><span>アプリを入れた人は、はじめの画面で この番号を入れても 登録できます（24時間・4人まで）</span></div>` : ""),
+      def: MSG.regBody(me, code), key: "regMsg", url: PEOPLE.regURL(), back, sent: pendStart, code });
+  }
+  /* お誘いの番号を入れる（2027-01-02、リバーシ 2026-11-26 から）：リンクから うまく 引きつげなかった人が、6けたを 入れて 登録する */
+  function codeScreen(back) {
+    overlay(`<div class="card adult"><h2>お誘いの番号を入れる</h2>
+      <div class="sub">さそってくれた人から届いた 6けたの番号を 入れてください</div>
+      <input id="codeIn" class="codeIn" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+      <div class="sub err" id="codeErr"></div>
+      <button class="big1" id="codeGo">登録する</button>
+      <button class="small" id="codeBack">もどる</button></div>`);
+    const inp = $("codeIn");
+    inp.oninput = () => { const v = inp.value.replace(/\D/g, "").slice(0, 6); if (v !== inp.value) inp.value = v; $("codeErr").textContent = ""; };
+    inp.onkeydown = e => { if (e.key === "Enter") $("codeGo").click(); };
+    setTimeout(() => { try { inp.focus(); } catch (e) { } }, 60);
+    $("codeBack").onclick = () => back();
+    $("codeGo").onclick = () => {
+      const code = inp.value.replace(/\D/g, "");
+      if (code.length !== 6) { $("codeErr").textContent = "6けたの番号を入れてください"; return; }
+      const go = async () => {
+        overlay(`<div class="card"><h2>たしかめています…</h2></div>`);
+        await PEOPLE.reg(true);
+        const r = await PEOPLE.redeem(code, (CFG.names || []).filter(Boolean));
+        if (!r || !r.ok) {
+          codeScreen(back); $("codeIn").value = code;
+          $("codeErr").textContent = r && r.reason === "self" ? "これは、ご自分で送ったお誘いの番号です"
+            : r && r.reason === "nocode" ? "この番号は見つかりませんでした。番号をもう一度たしかめてください（番号は送ってから24時間使えます）"
+            : r && r.reason === "used" ? "この番号は、もう使いきっています（4人まで）。送ってくれた人に、新しい番号をもらってください"
+            : r && r.error === "too many" ? "まちがいが続いたので、1時間ほど たってから 入れてください"
+            : "つながりませんでした。インターネットにつながっているか、たしかめてください";
+          return;
+        }
+        const nm = (r.names || []).join("・") || "あいて";
+        SFX.sparkle();
+        overlay(`<div class="card"><h2>${esc(nm)}さんと<br>登録しました！</h2>
+          <div class="sub">「とおくの ひとと あそぶ」から よべます</div>
+          <button class="big1" id="rb">はじめの がめんへ</button></div>`);
+        $("rb").onclick = toMenu;
+      };
+      go();
+    };
+  }
+  // 名前が まだなら 先に きいてから（番号を 入れたあと すぐ 登録できるように）
+  function codeStart(back) {
+    if ((CFG.names || []).filter(Boolean).length) return codeScreen(back);
+    pickCount(n => askNames(n, () => codeScreen(back)), "この端末で遊ぶのは？");
   }
   /* 送る画面（親が操作するので ふつうの漢字かなまじり。テレビ電話リバーシ 1.0.6 と同じ形）
      文面（書きかえられる・リンクも中に）／緑の「LINEで送る」／小さな「ほかの方法で送る」（ほかのアプリ・コピー・QR）／閉じる */

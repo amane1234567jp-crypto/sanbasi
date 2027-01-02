@@ -47,6 +47,21 @@ const PEOPLE = (() => {
       return got;
     },
     accept(to, names) { return this.api("accept", { to, names }); },
+    /* お誘いの番号（2027-01-02、リバーシから）：リンクから アプリを 入れた人は、はじめの画面で この 6けたを 入れれば 登録できる。
+       24時間・4人まで。code は 5秒で あきらめる（番号なしでも リンクで 送れる） */
+    myCode: "",
+    async code() {
+      try { await this.ready; } catch (e) { }
+      const r = await Promise.race([this.api("code", { names: (CFG.names || []).filter(Boolean) }), new Promise(res => setTimeout(() => res(null), 5000))]);
+      this.myCode = r && r.ok && /^\d{6}$/.test(r.code || "") ? r.code : "";
+      return this.myCode;
+    },
+    async redeem(code, names) {
+      try { await this.ready; } catch (e) { }
+      const r = await this.api("redeem", { code, names });
+      if (r && r.ok) this.add(r.pid, r.names);
+      return r;
+    },
     call(to, title, body, url) { return this.api("call", { to, title, body, url, tag: "sb-play" }); },
     /* 待ちあわせ（2026-11-24。リバーシ 1.0.8 の 3人版）：よんだ人を 自分の部屋で待っている、と 5秒ごとに 中継へ。
        wait → 自分が よんだ人のうち、自分を待っている人（20秒以内）を others で返す。peek → 自分を待っている人 ぜんぶ */
@@ -57,7 +72,7 @@ const PEOPLE = (() => {
     regURL() {
       const base = window.RVNative ? "https://amane1234567jp-crypto.github.io/sanbasi/" : location.origin + location.pathname;
       const ex = ["ps", "relay"].map(k => q.get(k) ? `&${k}=${q.get(k)}` : "").join("");
-      return base + "?m=reg&fd=" + CFG.pid + "&fn=" + encodeURIComponent((CFG.names || []).filter(Boolean).join("・")) + ex;
+      return base + "?m=reg&fd=" + CFG.pid + "&fn=" + encodeURIComponent((CFG.names || []).filter(Boolean).join("・")) + (this.myCode ? "&c=" + this.myCode : "") + ex;
     },
   };
   return P;
@@ -70,7 +85,7 @@ const MSG = (() => {
   const OUR = /https?:\/\/amane1234567jp-crypto\.github\.io\/sanbasi\/[^\s]*/g;
   const who = n => n ? n + "です。" : "";
   return {
-    regBody: n => `${who(n)}3人で遊べるリバーシ「サンバーシ」で、いっしょに遊びませんか？ テレビ電話で顔を見ながら遊べます。\n下のリンクを開くと登録できます。`,
+    regBody: (n, c) => `${who(n)}3人で遊べるリバーシ「サンバーシ」で、いっしょに遊びませんか？ テレビ電話で顔を見ながら遊べます。\n下のリンクを開くと登録できます。` + (c ? `\nアプリを入れたあとは、はじめの画面の「お誘いの番号を入れる」に ${c} を入れても登録できます（24時間）。` : ""),
     playBody: n => `${who(n)}いまサンバーシで遊べるよ！ このリンクをタップしてね。`,
     withLink: (body, url) => (String(body || "").trim() ? String(body).trim().slice(0, 300) + "\n" : "") + url,
     fixLink(text, url) {

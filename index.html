@@ -24,6 +24,7 @@
   .note { font-size: 15px; color: #6b6770; }
   footer { margin-top: 30px; font-size: 14px; text-align: center; }
   footer a { color: #6b6770; margin: 0 8px; }
+  .code { font-size: 40px; font-weight: bold; letter-spacing: 8px; text-align: center; margin: 4px 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -46,6 +47,12 @@
     <p class="note">アプリを入れたあとで、このページに戻ってこのボタンを押してください。LINEで届いたリンクなら、もう一度そのリンクを押しても大丈夫です。</p>
   </div>
 
+  <div class="step" id="codeStep" hidden>
+    <h2>お誘いの番号</h2>
+    <div class="code" id="codeNum"></div>
+    <p class="note">「アプリでひらく」でうまく登録できないときは、アプリのはじめの画面で「お誘いの番号を入れる」を押して、この番号を入れてください（送られてから24時間使えます）。</p>
+  </div>
+
   <p class="note" id="noweb">ブラウザでは遊べなくなりました。アプリをお使いください。</p>
 
   <footer><a href="legal/support.html">サポート</a><a href="legal/privacy.html">プライバシーポリシー</a></footer>
@@ -55,7 +62,8 @@
   const invited = q.get("r") || (q.get("m") === "reg" && q.get("fd"));
   if (invited) {
     const keep = new URLSearchParams();
-    for (const k of ["r", "n", "inv", "fp", "m", "fd", "fn"]) if (q.get(k)) keep.set(k, q.get(k));
+    for (const k of ["r", "n", "inv", "fp", "m", "fd", "fn", "c"]) if (q.get(k)) keep.set(k, q.get(k));
+    if (/^\d{6}$/.test(q.get("c") || "")) { document.getElementById("codeNum").textContent = q.get("c"); document.getElementById("codeStep").hidden = false; }
     document.getElementById("open").href = "sanbasi://join?" + keep.toString();
     document.getElementById("step2").hidden = false;
     const who = (q.get("n") || q.get("fn") || "").slice(0, 20);

@@ -1,7 +1,7 @@
 // 手元のテスト用：中継（sb-push）と 同じ op を まねる。node tests/mock-relay.js → http://127.0.0.1:9100
 // GET /log で これまでの call（よびだし）を見られる
 const http = require("http");
-const dev = {}, pend = {}, log = [], waits = {};
+const dev = {}, pend = {}, log = [], waits = {}, codes = {};
 const ok = v => typeof v === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(v);
 http.createServer((req, res) => {
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST, GET, OPTIONS", "Content-Type": "application/json" };
@@ -23,6 +23,8 @@ http.createServer((req, res) => {
         out = [200, { ok: true, others }];
       }
     }
+    else if (b.op === "code") { if (!me) out = [403, { error: "who" }]; else { let c = Object.keys(codes).find(k => codes[k].host === b.id && codes[k].uses < 4); if (!c) { c = String(100000 + Math.floor(Math.random() * 900000)); codes[c] = { host: b.id, names: b.names || me.names, uses: 0 }; } out = [200, { ok: true, code: c }]; } }
+    else if (b.op === "redeem") { if (!me) out = [403, { error: "who" }]; else { const r = codes[String(b.code)]; if (!r) out = [200, { ok: false, reason: "nocode" }]; else if (r.host === b.id) out = [200, { ok: false, reason: "self" }]; else if (r.uses >= 4) out = [200, { ok: false, reason: "used" }]; else { r.uses++; (pend[r.host] = pend[r.host] || {})[b.id] = b.names && b.names.length ? b.names : me.names; out = [200, { ok: true, pid: r.host, names: r.names }]; } } }
     else if (b.op === "call") { if (!me) out = [403, { error: "who" }]; else { log.push({ from: b.id, to: b.to, body: b.body, url: b.url }); out = [200, dev[b.to] && dev[b.to].expo ? { ok: true } : { ok: false, reason: "nosub" }]; } }
     res.writeHead(out[0], cors); res.end(JSON.stringify(out[1]));
   });

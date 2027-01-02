@@ -178,6 +178,11 @@ body.call .videos { display: flex; }
 .ov .row.inv.in .n { color: #37935F; } .ov .row.inv.no .n { color: #C0392B; } .ov .row.inv.nopush .n { color: #C79A12; }
 .ov .lab { text-align: left; font-weight: 800; margin: 14px 0 6px; }
 .welcome h2 { font-size: 28px; margin: 0 0 10px; }
+.ov .codeBox { margin: 10px 0 0; padding: 10px; border-radius: 12px; background: #E3F3E9; color: var(--ink); font-size: 16px; text-align: center; }
+.ov .codeBox b { font-size: 26px; letter-spacing: 3px; }
+.ov .codeBox span { font-size: 13px; color: #555; }
+.ov .codeIn { width: 100%; box-sizing: border-box; font: inherit; font-size: 34px; letter-spacing: 8px; text-align: center; padding: 10px; border-radius: 14px; border: 2px solid #E9E0CC; margin: 14px 0 4px; }
+.ov .err { color: #C0392B; min-height: 1.2em; }
 .welcome ol { text-align: left; font-size: 20px; font-weight: 700; line-height: 1.7; padding-left: 1.4em; margin: 0 0 16px; }
 .welcome .pick button { font-size: 26px; }
 /* 横長の画面（iPad の横向き など。2026-11-26）：左に 札と映像、右に 盤 */
@@ -2791,6 +2796,21 @@ const PEOPLE = (() => {
       return got;
     },
     accept(to, names) { return this.api("accept", { to, names }); },
+    /* お誘いの番号（2027-01-02、リバーシから）：リンクから アプリを 入れた人は、はじめの画面で この 6けたを 入れれば 登録できる。
+       24時間・4人まで。code は 5秒で あきらめる（番号なしでも リンクで 送れる） */
+    myCode: "",
+    async code() {
+      try { await this.ready; } catch (e) { }
+      const r = await Promise.race([this.api("code", { names: (CFG.names || []).filter(Boolean) }), new Promise(res => setTimeout(() => res(null), 5000))]);
+      this.myCode = r && r.ok && /^\d{6}$/.test(r.code || "") ? r.code : "";
+      return this.myCode;
+    },
+    async redeem(code, names) {
+      try { await this.ready; } catch (e) { }
+      const r = await this.api("redeem", { code, names });
+      if (r && r.ok) this.add(r.pid, r.names);
+      return r;
+    },
     call(to, title, body, url) { return this.api("call", { to, title, body, url, tag: "sb-play" }); },
     /* 待ちあわせ（2026-11-24。リバーシ 1.0.8 の 3人版）：よんだ人を 自分の部屋で待っている、と 5秒ごとに 中継へ。
        wait → 自分が よんだ人のうち、自分を待っている人（20秒以内）を others で返す。peek → 自分を待っている人 ぜんぶ */
@@ -2801,7 +2821,7 @@ const PEOPLE = (() => {
     regURL() {
       const base = window.RVNative ? "https://amane1234567jp-crypto.github.io/sanbasi/" : location.origin + location.pathname;
       const ex = ["ps", "relay"].map(k => q.get(k) ? `&${k}=${q.get(k)}` : "").join("");
-      return base + "?m=reg&fd=" + CFG.pid + "&fn=" + encodeURIComponent((CFG.names || []).filter(Boolean).join("・")) + ex;
+      return base + "?m=reg&fd=" + CFG.pid + "&fn=" + encodeURIComponent((CFG.names || []).filter(Boolean).join("・")) + (this.myCode ? "&c=" + this.myCode : "") + ex;
     },
   };
   return P;
@@ -2814,7 +2834,7 @@ const MSG = (() => {
   const OUR = /https?:\/\/amane1234567jp-crypto\.github\.io\/sanbasi\/[^\s]*/g;
   const who = n => n ? n + "です。" : "";
   return {
-    regBody: n => `${who(n)}3人で遊べるリバーシ「サンバーシ」で、いっしょに遊びませんか？ テレビ電話で顔を見ながら遊べます。\n下のリンクを開くと登録できます。`,
+    regBody: (n, c) => `${who(n)}3人で遊べるリバーシ「サンバーシ」で、いっしょに遊びませんか？ テレビ電話で顔を見ながら遊べます。\n下のリンクを開くと登録できます。` + (c ? `\nアプリを入れたあとは、はじめの画面の「お誘いの番号を入れる」に ${c} を入れても登録できます（24時間）。` : ""),
     playBody: n => `${who(n)}いまサンバーシで遊べるよ！ このリンクをタップしてね。`,
     withLink: (body, url) => (String(body || "").trim() ? String(body).trim().slice(0, 300) + "\n" : "") + url,
     fixLink(text, url) {
@@ -3462,7 +3482,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // iPadOS 15.4 より前の Safari 向け
 if (!Array.prototype.at) Array.prototype.at = function (n) { n = Math.trunc(n) || 0; if (n < 0) n += this.length; return this[n]; };
 
-const VERSION = "01/02 10:12 7920e4d";
+const VERSION = "01/02 10:17 72c021b";
 /* ---------- サンバーシ 画面と進行 ----------
    1台で3人（となりの ひとと）／テレビ電話で遠隔（とおくの ひとと）。
    効果音（sfx.js）と はでな演出（fx.js）は テレビ電話リバーシのものを そのまま使う。 */
@@ -3958,8 +3978,10 @@ const VERSION = "01/02 10:12 7920e4d";
       <button class="big2" id="goNear">1だいで あそぶ</button>
       <button class="big2" id="goCpu">コンピューターと あそぶ<span class="lvTag">レベル ${Object.assign({ last: 1 }, CFG.cpu || {}).last}</span></button>
       <div class="sub">とおくの ひとと：テレビでんわで かおを みながら あそべます</div>
+      ${people().length ? "" : '<button class="small" id="goCode">お誘いの番号を入れる</button>'}
       <button class="small" id="goSet">おとなの せってい</button><div class="ver">版 ${VERSION}</div></div>`);
     $("goSet").onclick = () => settings(startScreen);
+    if ($("goCode")) $("goCode").onclick = () => { audio(); codeStart(startScreen); };
     pollPending();
     $("goNear").onclick = () => { audio(); keepAwake(); mode = "solo"; mySeats = new Set([0, 1, 2]); started = true; hideOverlay(); newGame(); };
     $("goFar").onclick = () => { audio(); keepAwake(); pickCount(n => askNames(n, names => chooser(n, names))); };
@@ -4014,7 +4036,9 @@ const VERSION = "01/02 10:12 7920e4d";
           ${need <= 0 ? `<button class="big1" id="goPlay">${esc(chosen)}を よぶ</button>` : ""}`
         : `<div class="sub big" id="chooserList">まだ だれも いません</div><button class="big1" id="goOther">ひとを さそう</button>`}
         ${list.length ? '<button class="small" id="goOther">ほかの ひとを さそう</button>' : ""}
+        <button class="small" id="goCode2">お誘いの番号を入れる</button>
         <button class="small" id="goBack">もどる</button></div>`);
+      $("goCode2").onclick = () => codeStart(() => chooser(n, names));
       document.querySelectorAll(".person").forEach(b => b.onclick = () => { const p = b.dataset.pid; sel.has(p) ? sel.delete(p) : sel.add(p); draw(); });
       document.querySelectorAll(".waitIn").forEach(b => b.onclick = () => goJoin(waits[+b.dataset.k], n, names, []));
       if ($("goPlay")) $("goPlay").onclick = () => { if (!sel.size || need > 0) return; const inv = list.filter(x => sel.has(x.pid)).map(x => ({ pid: x.pid, names: x.names, st: "call" })); startHost(n, names, inv); };
@@ -4024,12 +4048,59 @@ const VERSION = "01/02 10:12 7920e4d";
     chooserRedraw = draw; draw(); pollPending();
   }
   // とうろく用の リンクを 送る画面
-  function regScreen(back) {
+  async function regScreen(back) {
     PEOPLE.reg(true);
     const me = (CFG.names || []).filter(Boolean).join("・");
     pendStart();
-    sendScreen({ title: "相手を登録する", lead: "このリンクを開いた人と、この端末が登録されます。<b>LINEのグループに送れば、何人でも</b>登録できます。",
-      def: MSG.regBody(me), key: "regMsg", url: PEOPLE.regURL(), back, sent: pendStart });
+    overlay(`<div class="card"><h2>じゅんびしています…</h2></div>`);
+    const code = await PEOPLE.code();   // お誘いの番号（2027-01-02）。もらえなければ リンクだけ
+    sendScreen({ title: "相手を登録する", lead: "このリンクを開いた人と、この端末が登録されます。<b>LINEのグループに送れば、何人でも</b>登録できます。"
+      + (code ? `<div class="codeBox">お誘いの番号 <b>${code}</b><br><span>アプリを入れた人は、はじめの画面で この番号を入れても 登録できます（24時間・4人まで）</span></div>` : ""),
+      def: MSG.regBody(me, code), key: "regMsg", url: PEOPLE.regURL(), back, sent: pendStart, code });
+  }
+  /* お誘いの番号を入れる（2027-01-02、リバーシ 2026-11-26 から）：リンクから うまく 引きつげなかった人が、6けたを 入れて 登録する */
+  function codeScreen(back) {
+    overlay(`<div class="card adult"><h2>お誘いの番号を入れる</h2>
+      <div class="sub">さそってくれた人から届いた 6けたの番号を 入れてください</div>
+      <input id="codeIn" class="codeIn" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+      <div class="sub err" id="codeErr"></div>
+      <button class="big1" id="codeGo">登録する</button>
+      <button class="small" id="codeBack">もどる</button></div>`);
+    const inp = $("codeIn");
+    inp.oninput = () => { const v = inp.value.replace(/\D/g, "").slice(0, 6); if (v !== inp.value) inp.value = v; $("codeErr").textContent = ""; };
+    inp.onkeydown = e => { if (e.key === "Enter") $("codeGo").click(); };
+    setTimeout(() => { try { inp.focus(); } catch (e) { } }, 60);
+    $("codeBack").onclick = () => back();
+    $("codeGo").onclick = () => {
+      const code = inp.value.replace(/\D/g, "");
+      if (code.length !== 6) { $("codeErr").textContent = "6けたの番号を入れてください"; return; }
+      const go = async () => {
+        overlay(`<div class="card"><h2>たしかめています…</h2></div>`);
+        await PEOPLE.reg(true);
+        const r = await PEOPLE.redeem(code, (CFG.names || []).filter(Boolean));
+        if (!r || !r.ok) {
+          codeScreen(back); $("codeIn").value = code;
+          $("codeErr").textContent = r && r.reason === "self" ? "これは、ご自分で送ったお誘いの番号です"
+            : r && r.reason === "nocode" ? "この番号は見つかりませんでした。番号をもう一度たしかめてください（番号は送ってから24時間使えます）"
+            : r && r.reason === "used" ? "この番号は、もう使いきっています（4人まで）。送ってくれた人に、新しい番号をもらってください"
+            : r && r.error === "too many" ? "まちがいが続いたので、1時間ほど たってから 入れてください"
+            : "つながりませんでした。インターネットにつながっているか、たしかめてください";
+          return;
+        }
+        const nm = (r.names || []).join("・") || "あいて";
+        SFX.sparkle();
+        overlay(`<div class="card"><h2>${esc(nm)}さんと<br>登録しました！</h2>
+          <div class="sub">「とおくの ひとと あそぶ」から よべます</div>
+          <button class="big1" id="rb">はじめの がめんへ</button></div>`);
+        $("rb").onclick = toMenu;
+      };
+      go();
+    };
+  }
+  // 名前が まだなら 先に きいてから（番号を 入れたあと すぐ 登録できるように）
+  function codeStart(back) {
+    if ((CFG.names || []).filter(Boolean).length) return codeScreen(back);
+    pickCount(n => askNames(n, () => codeScreen(back)), "この端末で遊ぶのは？");
   }
   /* 送る画面（親が操作するので ふつうの漢字かなまじり。テレビ電話リバーシ 1.0.6 と同じ形）
      文面（書きかえられる・リンクも中に）／緑の「LINEで送る」／小さな「ほかの方法で送る」（ほかのアプリ・コピー・QR）／閉じる */
