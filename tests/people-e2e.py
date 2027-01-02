@@ -3,7 +3,7 @@
 import asyncio, json, urllib.request
 from playwright.async_api import async_playwright
 Q = "?ps=127.0.0.1:9000&relay=http://127.0.0.1:9100"
-BASE = "http://127.0.0.1:8000/index.html" + Q
+BASE = "http://127.0.0.1:8000/play.html" + Q
 ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
 log = lambda: json.load(urllib.request.urlopen("http://127.0.0.1:9100/"))["log"]
 async def newp(b):

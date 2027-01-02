@@ -1,7 +1,7 @@
 """だれかが いなくなったとき：30秒 まって、もどれば つづき／もどらなければ 全員 はじめの画面へ"""
 import asyncio, time
 from playwright.async_api import async_playwright
-BASE = "http://127.0.0.1:8000/index.html?ps=127.0.0.1:9000"
+BASE = "http://127.0.0.1:8000/play.html?ps=127.0.0.1:9000"
 ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
 async def newp(b):
     c = await b.new_context(viewport={"width": 390, "height": 844}, permissions=["camera", "microphone"]); p = await c.new_page(); return p

@@ -137,3 +137,10 @@
 - 出し方（あまねさん）：iPhone 1.0.0（審査 通過・未公開）を 取り下げて、ビルド 5 で 出しなおす。通ったら 自動で 公開。Android は versionCode 2。
 - 2027-01-02 iOS：ビルド 5 は 1回目（run 53215831414）が 始まる前に 取り消し → やりなおし（run 53217656621）で 成功・VALID。ASC：MODE=dreject（公開待ちの 1.0.0 を 取り下げ。reviewSubmission の cancel は 409、古い appStoreVersionSubmissions の DELETE 204 で DEVELOPER_REJECTED に）→ build（5 を つないだ 204）→ autorelease（AFTER_APPROVAL）→ submit（201・201・200）。通れば 自動で 公開。
 - Android：AAB vc2（run sanbasi-app-aab 成功、versionCode 2）を あまねさんに 送付（Sanbasi-1.0.0-vc2.aab）。★Play の vc1 の 審査結果は ブラウザが つながらず 未確認。製品版に vc2 を 上げるのは あまねさん。
+
+## 2027-01-02 ウェブ版を閉じた（あまねさん「さんばーしのウェブ版とじていいよ」）
+- 直下の index.html は 案内ページ（手書き。build.py は さわらない）。ゲーム本体は play.html（build.py の 出力、pack-web.js も play.html を アプリの index.html として 入れる）。
+- 案内ページ：①App Store／Google Play（端末に合う方だけ）②招待・登録リンク（?r=… ／ ?m=reg&fd=…）なら「アプリでひらく」＝ sanbasi://join?（r n inv fp m fd fn）。殻の openFromLink が 受ける（出した ビルド 5 でも 動く）。
+- play.html は アプリの外（RVNative なし、127.0.0.1・localhost 以外）で ひらくと 案内ページへ。試験は play.html に 変えた（tests の BASE）。
+- 試験：案内ページ（招待文・ボタンの リンク・iPhone は Google Play を かくす）、people・extra・media・remote 1,1,1 OK。
+- ★まだ：ソースは 公開リポジトリの まま（リバーシと 同じく 非公開リポジトリへ 移すには 新しい 非公開リポジトリが 要る）。ストアの 規約・サポートの URL（legal/）は そのまま 使える。

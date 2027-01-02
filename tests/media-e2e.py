@@ -4,7 +4,7 @@ import asyncio
 from playwright.async_api import async_playwright
 import types
 r = types.SimpleNamespace()
-r.BASE = "http://127.0.0.1:8000/index.html?ps=127.0.0.1:9000"
+r.BASE = "http://127.0.0.1:8000/play.html?ps=127.0.0.1:9000"
 r.ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
 async def _names(p, n, base):
     for k in range(n): await p.fill(f"#nm{k}", f"{base}{k+1}")

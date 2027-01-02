@@ -1,7 +1,7 @@
 """追加の確認：同じ端末で2つめの画面／やめる知らせ／カメラなし／設定の画面"""
 import asyncio
 from playwright.async_api import async_playwright
-BASE = "http://127.0.0.1:8000/index.html?ps=127.0.0.1:9000"
+BASE = "http://127.0.0.1:8000/play.html?ps=127.0.0.1:9000"
 ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
 async def names(p, n, base):
     for k in range(n):

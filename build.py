@@ -1,4 +1,4 @@
-"""サンバーシを1枚のHTMLに組み立てる: python3 build.py → index.html"""
+"""サンバーシを1枚のHTMLに組み立てる: python3 build.py → play.html"""
 import pathlib
 d = pathlib.Path(__file__).parent
 r = lambda p: (d / p).read_text()
@@ -12,5 +12,5 @@ html = html.replace("__RULES__", r("src/rules.js"))
 for k, f in [("__SHIM__", "src/shim.js"), ("__NATIVE__", "src/native.js"), ("__PEOPLE__", "src/people.js"), ("__SFX__", "src/sfx.js"), ("__FX__", "src/fx.js"), ("__NET__", "src/net.js"), ("__SOUND__", "src/sound.js"), ("__APP__", "src/app.js")]:
     html = html.replace(k, r(f))
 html = html.replace("__VERSION__", VERSION)
-(d / "index.html").write_text(html)   # GitHub Pages で そのまま公開
-print("index.html", len(html))
+(d / "play.html").write_text(html)   # ゲーム本体（アプリに 入れる）。2027-01-02 ウェブ版を 閉じた：直下の index.html は 案内ページ
+print("play.html", len(html))
