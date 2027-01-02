@@ -158,3 +158,6 @@
   ゲーム：よんだ人の 札に「電話で よびだし中…／でました！／集中モードで 鳴りませんでした」、着信で ことわったら「いまは むり」。つながったら 電話の 画面を 閉じる。
 - 試験：cpu-e2e・code-e2e・ring-e2e（新規・ALL OK）、people・meet・leave・extra・media・remote 1,1,1・rules OK。本物の 中継で reg・code・ringcheck が 動くのを 確かめた（試しの 端末 zzTestCodeDevice01 が sb_devices・sb_codes に 残っている。消すのは あまねさんの 確認待ち）。
 - 1.0.0 ビルド 6／versionCode 3。
+- 2027-01-02 iOS：ビルド 6（run 53230051155・VALID。SbCall の Pod が 入り、Info.plist に voip）。ASC：withdraw（ビルド5 の 審査を 取り消し 200 → DEVELOPER_REJECTED）→ build（6 を つないだ 204）→ autorelease → submit（201・201・200）。通れば 自動で 公開（あまねさん了承）。
+- Android：AAB vc3 を あまねさんに 送付（Sanbasi-1.0.0-vc3.aab。vc2 は 上げなくてよい）。★Play への アップロードは あまねさん。
+- 試しの 端末 zzTestCodeDevice01 の 削除は あまねさん了承ずみだが、Supabase の 確認が 答えられず 未実行（sb_codes・sb_devices に 残っている）。
