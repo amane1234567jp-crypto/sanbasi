@@ -142,6 +142,11 @@ body.call .videos { display: flex; }
 .ov .opts { display: flex; gap: 6px; flex-wrap: wrap; }
 .ov .opt { flex: 1; font: inherit; font-weight: 700; padding: 9px 6px; border-radius: 12px; border: 2px solid #E9E0CC; background: #FFFDF6; }
 .ov .opt.on { border-color: #37935F; background: #E3F3E9; }
+.ov .lvTag { display: block; font-size: 14px; font-weight: 700; color: #37935F; }
+.ov .lvs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.ov .card .lv { margin: 0; font-size: 17px; padding: 12px 4px; }
+.ov .card .lv.on { outline: 3px solid #37935F; }
+.ov .card .lv[disabled] { opacity: .45; }
 .ov .card .opt, .ov .card button.small, .ov .card .x { color: var(--ink); box-shadow: none; margin-top: 0; width: auto; }
 .ov .card button.small { color: #6E6A75; background: none; padding: 4px; margin: 14px auto 0; font-size: 14px; }
 .ov .card .x { width: 36px; padding: 0; background: #E9E0CC; font-size: 22px; }
@@ -159,6 +164,8 @@ body.call .videos { display: flex; }
 .ov .card .person:disabled { opacity: .45; }
 .ov .card .person .cnt { font-size: 14px; color: #6E6A75; }
 .ov .card button:disabled { opacity: .4; }
+.sheet .card button.small { color: #6E6A75; background: none; box-shadow: none; padding: 6px; margin-top: 8px; font-size: 16px; }
+.sheet .card .sub { margin-top: 8px; }
 .ov .adult .msg { text-align: left; font-size: 14px; line-height: 1.6; background: #F5F0E4; border-radius: 12px; padding: 10px 12px; margin: 10px 0; word-break: break-all; }
 .ov [hidden] { display: none !important; }
 .ov textarea#msgT { display: block; width: 100%; font: inherit; font-size: 15px; line-height: 1.55; padding: 10px 12px; margin-top: 6px; border: 2px solid #E9E0CC; border-radius: 12px; background: #fff; resize: vertical; }
@@ -207,6 +214,7 @@ __LIBS__
 /* 盤の大きさ：127マス（1辺7マス）に決定（2026-11-22） */
 const SB_R = 6, SB_CW = false;
 __RULES__
+__CPU__
 </script>
 <script>
 __SHIM__

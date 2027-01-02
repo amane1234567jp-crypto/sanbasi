@@ -12,7 +12,8 @@
   // ---- 対局の状態 ----
   let S = null, hist = [], game = 0, first = 0, wins = [0, 0, 0], totals = [0, 0, 0];
   let busy = false, started = false, shownOver = "";
-  let mode = NET.role === "guest" ? "guest" : "solo";   // solo / host / guest
+  let mode = NET.role === "guest" ? "guest" : "solo";   // solo / host / guest / cpu（コンピューターと あそぶ。2027-01-02）
+  let cpuLv = 1;
   let roster = [], mySeats = new Set([0, 1, 2]), pendingState = null;
   let s = 0, bw = 0, bh = 0;
 
@@ -104,8 +105,8 @@
       <div class="top"><span class="mini c${i}"></span><span class="name">${NAMES[i]}</span></div>
       ${nameOf(i) ? `<div class="pn">${esc(nameOf(i))}</div>` : ""}
       <div class="num" id="cnt${i}">${c[i]}</div><div class="stars">${"★".repeat(wins[i])}</div>
-      ${mode !== "solo" && mySeats.has(i) ? '<div class="me">このスマホ</div>' : ""}</div>`).join("");
-    $("gameNo").textContent = `だい${game + 1}きょく ／ ${GAMES}`;
+      ${mode !== "solo" && mode !== "cpu" && mySeats.has(i) ? '<div class="me">このスマホ</div>' : ""}</div>`).join("");
+    $("gameNo").textContent = mode === "cpu" ? `コンピューター　レベル ${cpuLv}` : `だい${game + 1}きょく ／ ${GAMES}`;
   }
   let bt = 0;
   function banner(html, ms = 1100) {
@@ -116,6 +117,7 @@
   // 遠隔のとき：その色で遊ぶ人の名前（なければ 色の名前）
   function nameOf(k) {
     if (mode === "solo") return "";
+    if (mode === "cpu") return k === 0 ? ((CFG.names || [])[0] || "あなた") : "コンピューター";
     const x = roster.find(r => r.seats.includes(k));
     return x && x.names ? (x.names[x.seats.indexOf(k)] || "") : "";
   }
@@ -175,6 +177,19 @@
     showHints(); seats(); SFX.turn();
     banner(mode !== "solo" && mySeats.has(S.turn) ? `${chip(S.turn)} ${esc(who(S.turn))} の ばん` : `つぎは ${chip(S.turn)} ${esc(who(S.turn))}`, 750);
     flushPending();
+    cpuTurn();
+  }
+  // ---- コンピューターの 番（2027-01-02）：少し 考えてから 打つ ----
+  let cpuT = 0;
+  function cpuTurn(delay) {
+    clearTimeout(cpuT);
+    if (mode !== "cpu" || !S || S.over || !started || mySeats.has(S.turn)) return;
+    const g = game, n = hist.length;
+    cpuT = setTimeout(async () => {
+      if (mode !== "cpu" || busy || !S || S.over || g !== game || n !== hist.length) return;
+      const i = CPU.move(S, S.turn, cpuLv);
+      if (i >= 0) await commit(i);
+    }, delay || 650 + Math.random() * 450);
   }
   function nudge(i) { const d = discs[i]; SFX.ng(); }
 
@@ -188,7 +203,7 @@
     w.forEach(k => wins[k]++); c.forEach((v, k) => totals[k] += v);
   }
   function rows(c, w) {
-    return [0, 1, 2].sort((a, b) => c[b] - c[a]).map(i => `<div class="row ${w.includes(i) ? "win" : ""}">${chip(i)}${esc(who(i))}<span class="n">${c[i]}まい</span><span class="w">${"★".repeat(wins[i])}</span></div>`).join("");
+    return [0, 1, 2].sort((a, b) => c[b] - c[a]).map(i => `<div class="row ${w.includes(i) ? "win" : ""}">${chip(i)}${esc(mode === "cpu" ? nameOf(i) : who(i))}<span class="n">${c[i]}まい</span><span class="w">${"★".repeat(wins[i])}</span></div>`).join("");
   }
   async function finish() {
     const key = game + ":" + hist.length; if (shownOver === key) return; shownOver = key;
@@ -199,6 +214,7 @@
     FX.victory(r, w.length > 1); SFX.fanfare(w.length > 1);
     w.forEach(k => $("seat" + k).classList.add("winner"));
     await wait(2600); if (shownOver !== key) return;
+    if (mode === "cpu") return cpuResult(c, w);
     const last = game + 1 >= GAMES;
     let html = `<h2>だい${game + 1}きょく おわり</h2><div class="big">${w.map(i => esc(nameOf(i) || NAMES[i])).join("と ")} の かち！</div>${rows(c, w)}`;
     if (last) {
@@ -209,6 +225,39 @@
     $("card").innerHTML = html; $("sheet").classList.add("show");
     flushPending();
     $("next").onclick = () => { audio(); if (mode === "guest") { NET.send({ t: "next", g: game }); $("next").textContent = "まっています…"; } else nextGame(); };
+  }
+  // コンピューター対戦の 結果：ひとりで 1位なら 勝ち（つぎの レベルが ひらく）
+  function cpuSave(o) { CFG.cpu = Object.assign({ open: 1, last: 1, best: 0 }, CFG.cpu || {}, o); saveCFG(); }
+  function cpuResult(c, w) {
+    const win = w.length === 1 && w[0] === 0, draw = !win && w.includes(0);
+    const st = Object.assign({ open: 1, last: 1, best: 0 }, CFG.cpu || {});
+    if (win) cpuSave({ open: Math.max(st.open, Math.min(CPU.LEVELS, cpuLv + 1)), best: Math.max(st.best, cpuLv) });
+    let html = `<h2>レベル ${cpuLv}</h2><div class="big">${win ? "あなたの かち！" : draw ? "ひきわけ！" : w.map(i => esc(nameOf(i) || NAMES[i])).join("と ") + " の かち"}</div>${rows(c, w)}`;
+    if (win && cpuLv < CPU.LEVELS) html += `<div class="sub">レベル ${cpuLv + 1} が ひらきました！</div><button id="cNext">つぎの レベルへ</button>`;
+    if (win && cpuLv >= CPU.LEVELS) html += `<div class="sub">いちばん つよい レベルに かちました！</div>`;
+    html += `<button id="cAgain" class="${win ? "small" : ""}">もういちど</button>`;
+    if (!win && cpuLv > 1) html += `<button class="small" id="cDown">レベルを さげる</button>`;
+    html += `<button class="small" id="cPick">レベルを えらぶ</button>`;
+    if (win) html += `<button class="small" id="cFam">つぎは 家族と たいせんしてみよう</button>`;
+    $("card").innerHTML = html; $("sheet").classList.add("show");
+    const go = lv => { audio(); cpuLv = lv; cpuSave({ last: lv }); game = (game + 1) % 3; wins = [0, 0, 0]; totals = [0, 0, 0]; newGame(); };
+    if ($("cNext")) $("cNext").onclick = () => go(cpuLv + 1);
+    $("cAgain").onclick = () => go(cpuLv);
+    if ($("cDown")) $("cDown").onclick = () => go(cpuLv - 1);
+    $("cPick").onclick = () => { $("sheet").classList.remove("show"); cpuPick(); };
+    if ($("cFam")) $("cFam").onclick = () => toMenu();
+  }
+  function cpuPick() {
+    const st = Object.assign({ open: 1, last: 1, best: 0 }, CFG.cpu || {});
+    overlay(`<div class="card"><h2>コンピューターと あそぶ</h2><div class="sub">あなた（くろ）と コンピューター 2だい。かつと つぎの レベルが ひらきます</div>
+      <div class="lvs">${Array.from({ length: CPU.LEVELS }, (_, k) => k + 1).map(lv => `<button class="lv ${lv === st.last ? "on" : ""}" data-lv="${lv}" ${lv > st.open ? "disabled" : ""}>${lv > st.open ? "🔒" : ""}レベル ${lv}${lv <= st.best ? " ★" : ""}</button>`).join("")}</div>
+      <button class="small" id="cBack">もどる</button></div>`);
+    document.querySelectorAll(".lv").forEach(b => b.onclick = () => {
+      if (b.disabled) return;
+      audio(); keepAwake(); cpuLv = +b.dataset.lv; cpuSave({ last: cpuLv });
+      mode = "cpu"; mySeats = new Set([0]); started = true; game = 0; wins = [0, 0, 0]; totals = [0, 0, 0]; hideOverlay(); newGame();
+    });
+    $("cBack").onclick = () => { if (mode === "cpu" && S && !S.over) hideOverlay(); else toMenu(); };
   }
   function nextGame() {
     if (!S || !S.over) return;
@@ -221,6 +270,7 @@
     layout(); seats();
     if (mode === "host") publish();
     if (started) { SFX.turn(); banner(`${chip(S.turn)} ${esc(who(S.turn))} から`, 1200); }
+    cpuTurn(1500);
   }
 
   // ---- 遠隔：ホスト ----
@@ -441,12 +491,14 @@
     overlay(`<div class="card"><div class="logo">サン<span>バーシ</span></div>
       <button class="big1" id="goFar">とおくの ひとと あそぶ</button>
       <button class="big2" id="goNear">1だいで あそぶ</button>
+      <button class="big2" id="goCpu">コンピューターと あそぶ<span class="lvTag">レベル ${Object.assign({ last: 1 }, CFG.cpu || {}).last}</span></button>
       <div class="sub">とおくの ひとと：テレビでんわで かおを みながら あそべます</div>
       <button class="small" id="goSet">おとなの せってい</button><div class="ver">版 ${VERSION}</div></div>`);
     $("goSet").onclick = () => settings(startScreen);
     pollPending();
     $("goNear").onclick = () => { audio(); keepAwake(); mode = "solo"; mySeats = new Set([0, 1, 2]); started = true; hideOverlay(); newGame(); };
     $("goFar").onclick = () => { audio(); keepAwake(); pickCount(n => askNames(n, names => chooser(n, names))); };
+    $("goCpu").onclick = () => { audio(); cpuPick(); };
   }
   /* ---------- とうろくした ひと と よびだし（2026-11-22 決定） ----------
      とうろく：リンク1本（LINE のグループに送ってよい）。開いた人と さそった人が とうろくされる
@@ -762,6 +814,7 @@
       <button class="small" id="mSet">おとなの せってい</button></div>`);
     $("mBack").onclick = hideOverlay;
     if ($("mRe")) $("mRe").onclick = () => { hideOverlay(); game = 0; wins = [0, 0, 0]; totals = [0, 0, 0]; newGame(); };
+    if (mode === "cpu") { const b = $("mQuit"); b.insertAdjacentHTML("beforebegin", '<button class="big2" id="mLv">レベルを えらぶ</button>'); $("mLv").onclick = cpuPick; }
     $("mQuit").onclick = () => { if (mode === "host") NET.broadcast({ t: "quit", seats: [...mySeats] }); else if (mode === "guest") NET.send({ t: "quit" }); setTimeout(toMenu, 300); };
     $("mSet").onclick = () => settings(menu);
   }
