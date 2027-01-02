@@ -1,0 +1,32 @@
+== build
+app: 200 {"name": "サンバーシ", "bundleId": "com.uchinoaji.sanbasi", "primaryLocale": "ja", "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}
+appInfo: bf061263-7ee8-433b-b362-aefc32ff0595 {"brazilAgeRating": "L", "brazilAgeRatingV2": "SELF_RATED_L", "koreaAgeRating": "ALL", "appStoreState": "DEVELOPER_REJECTED", "appStoreAgeRating": "FOUR_PLUS", "state": "DEVELOPER_REJECTED", "australiaAgeRating": null, "franceAgeRating": null}
+version: 15ee9b28-b665-4b92-9f75-6cb36ffc408a {"platform": "IOS", "versionString": "1.0.0", "appStoreState": "DEVELOPER_REJECTED", "appVersionState": "DEVELOPER_REJECTED", "copyright": "2026 UCHINOAJI", "reviewType": "APP_STORE", "releaseType": "AFTER_APPROVAL", "earliestReleaseDate": null, "usesIdfa": null, "downloadable": true, "createdDate":
+build: 5a7a4e80-ae11-48c4-81f2-76436c9f18c3 1.0.0 6 VALID
+build: 70bd005f-8ffd-4c31-8737-dfe6a4e7df34 1.0.0 5 VALID
+build: 6f59daff-8a19-4158-918d-ed924e1046a0 1.0.0 4 VALID
+build: d5814d8f-8860-43a1-9f85-b238b9b4f2d3 1.0.0 3 VALID
+build: b44b58fd-f416-40e0-9cab-711ce17ed353 1.0.0 2 VALID
+attach build: 6 204 
+== autorelease
+app: 200 {"name": "サンバーシ", "bundleId": "com.uchinoaji.sanbasi", "primaryLocale": "ja", "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}
+appInfo: bf061263-7ee8-433b-b362-aefc32ff0595 {"brazilAgeRating": "L", "brazilAgeRatingV2": "SELF_RATED_L", "koreaAgeRating": "ALL", "appStoreState": "PREPARE_FOR_SUBMISSION", "appStoreAgeRating": "FOUR_PLUS", "state": "PREPARE_FOR_SUBMISSION", "australiaAgeRating": null, "franceAgeRating": null}
+version: 15ee9b28-b665-4b92-9f75-6cb36ffc408a {"platform": "IOS", "versionString": "1.0.0", "appStoreState": "PREPARE_FOR_SUBMISSION", "appVersionState": "PREPARE_FOR_SUBMISSION", "copyright": "2026 UCHINOAJI", "reviewType": "APP_STORE", "releaseType": "AFTER_APPROVAL", "earliestReleaseDate": null, "usesIdfa": null, "downloadable": true, "creat
+build: 5a7a4e80-ae11-48c4-81f2-76436c9f18c3 1.0.0 6 VALID
+build: 70bd005f-8ffd-4c31-8737-dfe6a4e7df34 1.0.0 5 VALID
+build: 6f59daff-8a19-4158-918d-ed924e1046a0 1.0.0 4 VALID
+build: d5814d8f-8860-43a1-9f85-b238b9b4f2d3 1.0.0 3 VALID
+build: b44b58fd-f416-40e0-9cab-711ce17ed353 1.0.0 2 VALID
+releaseType AFTER_APPROVAL: 1.0.0 200 
+== submit
+app: 200 {"name": "サンバーシ", "bundleId": "com.uchinoaji.sanbasi", "primaryLocale": "ja", "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}
+appInfo: bf061263-7ee8-433b-b362-aefc32ff0595 {"brazilAgeRating": "L", "brazilAgeRatingV2": "SELF_RATED_L", "koreaAgeRating": "ALL", "appStoreState": "PREPARE_FOR_SUBMISSION", "appStoreAgeRating": "FOUR_PLUS", "state": "PREPARE_FOR_SUBMISSION", "australiaAgeRating": null, "franceAgeRating": null}
+version: 15ee9b28-b665-4b92-9f75-6cb36ffc408a {"platform": "IOS", "versionString": "1.0.0", "appStoreState": "PREPARE_FOR_SUBMISSION", "appVersionState": "PREPARE_FOR_SUBMISSION", "copyright": "2026 UCHINOAJI", "reviewType": "APP_STORE", "releaseType": "AFTER_APPROVAL", "earliestReleaseDate": null, "usesIdfa": null, "downloadable": true, "creat
+build: 5a7a4e80-ae11-48c4-81f2-76436c9f18c3 1.0.0 6 VALID
+build: 70bd005f-8ffd-4c31-8737-dfe6a4e7df34 1.0.0 5 VALID
+build: 6f59daff-8a19-4158-918d-ed924e1046a0 1.0.0 4 VALID
+build: d5814d8f-8860-43a1-9f85-b238b9b4f2d3 1.0.0 3 VALID
+build: b44b58fd-f416-40e0-9cab-711ce17ed353 1.0.0 2 VALID
+review submission: 201 
+item: 201 
+submitted: 200 
